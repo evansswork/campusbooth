@@ -1,10 +1,10 @@
 # Kontrak Data CampusBooth
 
-> **Status: DRAF.** Dibahas dan disepakati bersama Allan (BE 1) pada Minggu, 13 Des 2026.
-> Setelah disepakati, perubahan hanya lewat diskusi bersama, sesuai Doc bagian 8.
+> **Status: BERLAKU (11 Des 2026).** Semua tabel, RPC, policy, dan route di dokumen ini sudah ada di database dan repo.
+> Perubahan berikutnya hanya lewat diskusi bersama, sesuai Doc bagian 8.
 > Acuan utama: Doc capstone CampusBooth (versi terbaru).
 
-Bagian 1–8 adalah bagian **Evan (BE 2)**: profil, peran, panitia, kontak acara, file/Storage, surat konfirmasi, feedback, dan laporan lintas acara. Bagian 9 adalah **usulan untuk tabel inti milik Allan (BE 1)**: acara, booth, pengajuan, pembayaran, kustomisasi, evaluasi, pembatasan, serta daftar RPC perubahan status. Allan yang menulis migrasinya dan berhak mengubah usulan ini saat rapat.
+Bagian 1–8 adalah bagian **Evan (BE 2)**: profil, peran, panitia, kontak acara, file/Storage, surat konfirmasi, feedback, dan laporan lintas acara. Bagian 9 adalah **tabel inti milik Allan (BE 1)**: acara, booth, pengajuan, pembayaran, kustomisasi, evaluasi, pembatasan, serta daftar RPC perubahan status.
 
 ---
 
@@ -110,34 +110,35 @@ Kolom di tabel `events` (tabel milik Allan, kolom ini dipakai Evan di route PDF)
 - Layar unggah: bagian pengaturan acara (K02), dikerjakan **Axel**. Format PNG latar transparan, maksimal 1 MB.
 - Gambar **tidak pernah** dikirim ke browser. Hanya route PDF di server yang membacanya dengan secret key.
 
---
+---
 
 ## 4. File dan Storage
 
 ### Bucket
 | Bucket | Akses | Batas ukuran | Tipe file | Path |
 |---|---|---|---|---|
-| `denah` | publik | 10 MB | image/png, image/jpeg | `{event_id}/denah.{ext}` |
-| `booth-assets` | publik | 1 MB | image/png, image/jpeg | `{event_id}/{application_id}/logo.{ext}` |
-| `proposal` | privat | 5 MB | application/pdf | `{event_id}/{application_id}/proposal.pdf` |
+| `denah` | publik | 10 MB | image/png, image/jpeg | `{event_id}/denah-{timestamp}.{ext}` |
+| `booth-assets` | publik | 1 MB | image/png, image/jpeg | `{event_id}/{application_id}/logo-{timestamp}.{ext}` |
+| `proposal` | privat | 5 MB | application/pdf | `{event_id}/{tenant_id}/proposal-{timestamp}.pdf` (application_id belum ada saat unggah) |
 | `bukti-bayar` | privat | 5 MB | image/png, image/jpeg, application/pdf | `{event_id}/{application_id}/bukti-{timestamp}.{ext}` |
-| `bukti-refund` | privat | 5 MB | image/png, image/jpeg, application/pdf | `{event_id}/{application_id}/refund.{ext}` |
+| `bukti-refund` | privat | 5 MB | image/png, image/jpeg, application/pdf | `{event_id}/{application_id}/refund-{timestamp}.{ext}` |
 | `dokumen-acara` | privat | 1 MB | image/png, image/jpeg | `{event_id}/ttd.png`, `{event_id}/cap.png` |
-| `dokumen-acara` | Ketua acara itu | hanya server (route PDF, secret key) |
 
 - Batas ukuran dan tipe file diatur **di bucket**, tidak hanya divalidasi di client.
-- Policy membaca folder dari path: `(storage.foldername(name))[1]::uuid` = `event_id`, `(storage.foldername(name))[2]::uuid` = `application_id`.
+- Policy membaca folder dari path: folder 1 = `event_id`, folder 2 = `tenant_id` (proposal) atau `application_id` (lainnya).
+- **Pakai `PATH` dari `lib/storage.js`** saat unggah. Path yang salah ditolak dua kali: oleh policy Storage, lalu oleh trigger database saat path disimpan lewat RPC (contoh: path proposal milik tenant lain).
 - File privat dibuka lewat **signed URL** (berlaku 60 detik).
 - Unggah ulang (bukti bayar ditolak) memakai nama file baru per unggahan, supaya tidak perlu izin UPDATE dan riwayat bukti tetap ada.
 
 ### Siapa boleh apa
 | Bucket | Tulis | Baca |
 |---|---|---|
-| `denah` | `is_ketua` atau `punya_izin('edit_denah')` | semua orang |
+| `denah` | Ketua / panitia edit denah, **hanya saat acara Draf** | semua orang |
 | `booth-assets` | tenant pemilik reservasi terkonfirmasi, sampai H-1; Ketua boleh menghapus (reset desain) | semua orang |
-| `proposal` | tenant pemilik pengajuan, saat mengirim | tenant pemilik, Ketua |
-| `bukti-bayar` | tenant pemilik, saat status Menunggu Pembayaran | tenant pemilik, Ketua, `punya_izin('verifikasi')` |
-| `bukti-refund` | Ketua | tenant pemilik, Ketua |
+| `proposal` | tenant ke folder `tenant_id` miliknya, saat acara Terbit | tenant pemilik, Ketua, Superadmin |
+| `bukti-bayar` | tenant pemilik, saat status Menunggu Pembayaran | tenant pemilik, Ketua, panitia verifikasi, Superadmin |
+| `bukti-refund` | Ketua, saat status Menunggu Refund | tenant pemilik, Ketua, Superadmin |
+| `dokumen-acara` | Ketua (`ttd.png` / `cap.png` saja, boleh upsert) | Ketua; route PDF memakai secret key |
 
 ### Kolom path yang dibutuhkan Evan di tabel milik Allan
 | Tabel | Kolom |
@@ -162,14 +163,15 @@ Kolom di tabel `events` (tabel milik Allan, kolom ini dipakai Evan di route PDF)
 | Route | Fungsi | Siapa boleh |
 |---|---|---|
 | `POST /api/payments/[applicationId]/verify` | Memanggil RPC `verify_payment` milik Allan dengan sesi pemanggil. Jika berhasil, membuat PDF dan mengirim email lewat Gmail SMTP (Nodemailer). | Ketua / panitia berizin verifikasi (dicek oleh RPC Allan) |
-| `GET /api/letters/[applicationId]` | Membuat PDF dengan `@react-pdf/renderer` saat diunduh | Tenant pemilik, Ketua |
-| `POST /api/letters/[applicationId]/resend` | Kirim ulang email surat | Tenant pemilik, Ketua |
+| `GET /api/letters/[applicationId]` | Membuat PDF dengan `@react-pdf/renderer` saat diunduh | Tenant pemilik, Ketua, panitia verifikasi, Superadmin |
+| `POST /api/letters/[applicationId]/resend` | Kirim ulang email surat | Tenant pemilik, Ketua, panitia verifikasi, Superadmin |
 
 - Tombol verifikasi di dashboard (Axel) memanggil `POST /api/payments/[applicationId]/verify`, bukan RPC langsung, supaya email terkirim dalam alur yang sama.
 - Jika email gagal terkirim, verifikasi **tetap berhasil**. Status email dicatat dan bisa dikirim ulang.
 
 ### Halaman verifikasi surat (publik)
-- RPC `public.verify_letter(p_number text)` (**pemilik: Evan**) mengembalikan: nama acara, tanggal acara, kode booth, nama usaha, status reservasi, dan tanggal verifikasi.
+- RPC `public.verify_letter(p_number text)` (**pemilik: Evan**, boleh dipanggil pengunjung) mengembalikan 0 atau 1 baris: `reservation_number`, `is_valid` (true jika Terkonfirmasi dan acara Terbit/Selesai), `status`, `event_name`, `event_status`, `start_date`, `end_date`, `location`, `booth_code`, `business_name`, `verified_at`.
+- Huruf kecil dan spasi di nomor tetap ditemukan. 0 baris = tampilkan "Surat tidak ditemukan".
 - **Tidak** mengembalikan nominal, email, nomor WA, atau data pribadi lain.
 - Halaman `/verifikasi/[nomor]` dibuat Valen.
 
@@ -188,9 +190,10 @@ Kolom di tabel `events` (tabel milik Allan, kolom ini dipakai Evan di route PDF)
 | `suggestion` | text | Saran |
 | `created_at` | timestamptz | |
 
-- Insert: hanya tenant pemilik reservasi **Terkonfirmasi**, dan acara berstatus **Selesai**.
-- Baca: tenant pemilik, Ketua acara itu.
-- Ringkasan untuk Ketua (skor rata-rata, jumlah respons) lewat view `event_feedback_summary` (`security_invoker = true`).
+- Ada kolom tambahan `event_id` (diisi otomatis) supaya mudah difilter per acara.
+- Kirim lewat RPC `submit_event_feedback(p_application_id, p_crowd_rating, p_location_rating, p_management_rating, p_suggestion)`: hanya tenant pemilik reservasi **Terkonfirmasi**, acara **Selesai**, sekali per booth. Insert langsung ke tabel ditolak.
+- Baca tabel: tenant pemilik, Ketua acara itu, Superadmin.
+- Ringkasan untuk Ketua lewat RPC `event_feedback_summary(p_event_id)`: `confirmed_tenants`, `responses`, `avg_crowd`, `avg_location`, `avg_management`, `avg_overall`.
 
 ---
 
@@ -211,8 +214,35 @@ Pembatasan pengajuan **di acara sendiri** milik Allan. Bagian Evan adalah lapora
 | `reviewed_at` | timestamptz | |
 | `created_at` | timestamptz | |
 
-- Insert: Ketua acara asal. Update status: hanya Superadmin.
+- Ada kolom tambahan `review_note` (catatan Superadmin). Satu laporan per tenant per acara.
+- Ketua melapor lewat RPC `report_tenant(p_event_id, p_tenant_id, p_reason)` (tenant harus pernah mengajukan di acara itu, alasan minimal 10 karakter).
+- Superadmin meninjau lewat RPC `review_report(p_report_id, p_status, p_note)`, status `terverifikasi` atau `ditolak`.
+- Baca tabel: Superadmin (semua) dan Ketua acara asal. Tenant tidak bisa melihat laporan.
+- Halaman review pengajuan (Allan/Axel) memanggil RPC `tenant_review_flags(p_event_id)` → `tenant_id`, `needs_review`, `verified_reports`.
 - Penanda **Perlu Ditinjau** tidak disimpan. Penanda ini muncul jika tenant punya minimal satu laporan `terverifikasi`, lewat fungsi `private.needs_review(p_tenant_id uuid) returns boolean`, yang dipakai Allan di halaman review.
+
+---
+
+## 7b. Daftar akun untuk Superadmin (layar S01)
+
+- RPC `admin_list_accounts(p_search, p_limit, p_offset)` (hanya Superadmin): `user_id`, `email`, `full_name`, `phone_wa`, `can_chair`, `is_superadmin`, `verified_reports`, `created_at`. Cari berdasarkan email atau nama.
+- Tombol "Jadikan Ketua" / "Cabut" memanggil `grant_chair(p_email, p_grant)`.
+
+---
+
+## 7c. API route surat (sudah jadi)
+
+| Route | Hasil |
+|---|---|
+| `POST /api/payments/[applicationId]/verify` | `{ pengajuan, email: { terkirim, ke? , alasan? } }`. Error RPC: 401 belum login, 403 tidak berizin, 404 tidak ada, 400 status salah |
+| `GET /api/letters/[applicationId]` | PDF (inline). Tambah `?unduh=1` untuk unduh. 409 jika belum Terkonfirmasi |
+| `POST /api/letters/[applicationId]/resend` | `{ terkirim, ke }`. 429 jika dikirim kurang dari 2 menit yang lalu |
+
+---
+
+## 7d. Data demo
+
+`node --env-file=.env.local scripts/seed-demo.mjs` (butuh `SEED_PASSWORD` di `.env.local`, minta ke Evan). Akun: `campusbooth.business+<peran>@gmail.com` dengan peran `superadmin`, `ketua`, `panitia1` (verifikasi), `panitia2` (edit denah), `tenant1`–`tenant9`. Acara: `demo-bazar-kampus-2027` (Terbit), `demo-festival-seni-2027` (Draf), `demo-pekan-kuliner-2026` (Selesai), `demo-bazar-ramadan-2027` (Dibatalkan). Nomor reservasi demo mulai `CB-2026-900001` supaya tidak bentrok dengan nomor asli.
 
 ---
 
@@ -223,13 +253,14 @@ Pembatasan pengajuan **di acara sendiri** milik Allan. Bagian Evan adalah lapora
 | `NEXT_PUBLIC_SUPABASE_URL` | Vercel + `.env.local` semua anggota | URL project |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Vercel + `.env.local` semua anggota | publishable key |
 | `SUPABASE_SECRET_KEY` | Vercel + `.env.local` BE saja | secret key, **hanya** dipakai di API routes |
-| `GMAIL_USER` | Vercel (minggu 4) | alamat Gmail pengirim |
-| `GMAIL_APP_PASSWORD` | Vercel (minggu 4) | App Password Gmail |
-| `NEXT_PUBLIC_SITE_URL` | Vercel (minggu 4) | alamat web, untuk tautan verifikasi di surat |
+| `GMAIL_USER` | Vercel + `.env.local` BE saja | alamat Gmail pengirim |
+| `GMAIL_APP_PASSWORD` | Vercel + `.env.local` BE saja | App Password Gmail |
+| `NEXT_PUBLIC_SITE_URL` | Vercel (Config, bukan Secret) + `.env.local` | alamat web untuk tautan verifikasi di surat. Lokal: `http://localhost:3000` |
+| `SEED_PASSWORD` | `.env.local` saja, **jangan** di Vercel/repo | password semua akun demo |
 
 ---
 
-## 9. Tabel inti milik Allan (usulan)
+## 9. Tabel inti milik Allan
 
 Tabel bertanda **E** dibuat Evan, bertanda **A** dibuat Allan.
 
@@ -429,15 +460,16 @@ Semua memeriksa peran pemanggil dan status saat ini, berjalan dalam satu transak
 3. Ukuran file: denah 10 MB, proposal 5 MB, bukti bayar dan bukti refund 5 MB, logo 1 MB.
 4. Bukti bayar disimpan di tabel terpisah `payment_proofs`.
 5. Surat PDF memakai tanda tangan & cap yang diunggah Ketua (bagian 3b); cadangannya cap buatan sistem.
-6. Sudah jalan di repo (Evan): `lib/pdf/SuratKonfirmasi.js`, `lib/pdf/buatSurat.js`, `lib/email/` (kirim email + lampiran PDF lewat Gmail SMTP), `lib/storage.js`, `lib/supabase/*`.
+6. Sudah jalan di repo (Evan): `lib/pdf/SuratKonfirmasi.js`, `lib/pdf/buatSurat.js`, `lib/email/` (kirim email + lampiran PDF lewat Gmail SMTP), `lib/storage.js`, `lib/supabase/*`, `lib/surat/*`.
+7. Path proposal memakai `tenant_id`, bukan `application_id`, karena pengajuan belum ada saat file diunggah.
+8. Semua path file dicek dua kali: policy Storage dan trigger database.
+9. Ringkasan feedback lewat RPC `event_feedback_summary`, bukan view.
 
-**Yang dibahas Minggu, 13 Des:** Allan meninjau bagian 9 (tabel, enum, RPC). Setelah disepakati, bagian 9 menjadi acuan migrasi.
+## 11. Urutan migrasi (sudah selesai semua)
 
-## 11. Urutan migrasi
-
-1. **Allan:** enum + `events` + `booths` (migrasi pertama, Senin 14 Des)
-2. **Evan:** `profiles` + trigger, lalu `event_members` dan fungsi `is_superadmin`/`can_chair`
-3. **Allan:** `is_ketua`/`punya_izin`, `applications`, `payment_proofs`, unique index, view status booth
-4. **Evan:** bucket + policy Storage yang membaca `applications`
-5. Sisanya mengikuti jadwal Doc
-
+| # | Migrasi | Pemilik |
+|---|---|---|
+| 1 | `profiles_and_roles`, `storage_buckets`, `grant_chair`, `dokumen_acara_bucket` | Evan |
+| 2 | `core_events_booths_members`, `rls_helpers_and_core_policies`, `applications_supporting_views_realtime`, `rpc_core_demo_flow`, `rpc_lifecycle_refund_moderation` | Allan |
+| 3 | `committee_members` | Evan |
+| 4 | `storage_policies_and_path_checks`, `letters_feedback_reports` | Evan |
