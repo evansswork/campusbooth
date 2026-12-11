@@ -450,6 +450,7 @@ Semua memeriksa peran pemanggil dan status saat ini, berjalan dalam satu transak
 | `save_booth_design(...)`, `reset_booth_design(p_id, p_reason)` | Tenant pemilik sampai H-1 / Ketua | Fitur 20 |
 | `save_evaluation(...)` | Ketua | Fitur 18 |
 | `restrict_tenant(p_event_id, p_tenant_id, p_reason)`, `unrestrict_tenant(...)` | Ketua | Fitur 19 |
+| `private.expire_overdue_payments()` (otomatis, pg_cron tiap 5 menit) | Sistem | `awaiting_payment` yang lewat `payment_deadline` → `cancelled` dengan alasan "Tenggat pembayaran terlewati (dibatalkan otomatis)". Booth kembali Tersedia; slot yang dibuka ulang → Ditutup |
 
 ---
 
