@@ -93,6 +93,25 @@ Kolom di tabel `events` (tabel milik Allan, kolom ini diisi oleh Evan):
 
 ---
 
+## 3b. Tanda tangan & cap surat (fitur tambahan, disepakati 11 Des)
+
+Ketua mengunggah tanda tangan dan cap di pengaturan acara. Surat PDF memakai keduanya. Kalau belum diunggah, surat tetap terbit dengan **cap buatan sistem** dan tanpa gambar tanda tangan.
+
+Kolom di tabel `events` (tabel milik Allan, kolom ini dipakai Evan di route PDF):
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| `signer_name` | text | Nama penandatangan, contoh "Dimas Prasetyo" |
+| `signer_title` | text | Jabatan, contoh "Ketua Panitia, Bazar Kampus 2026" |
+| `signature_path` | text | Path di bucket `dokumen-acara`: `{event_id}/ttd.png` |
+| `stamp_path` | text | Path di bucket `dokumen-acara`: `{event_id}/cap.png` |
+
+- Hanya Ketua yang boleh mengubah keempat kolom ini.
+- Layar unggah: bagian pengaturan acara (K02), dikerjakan **Axel**. Format PNG latar transparan, maksimal 1 MB.
+- Gambar **tidak pernah** dikirim ke browser. Hanya route PDF di server yang membacanya dengan secret key.
+
+--
+
 ## 4. File dan Storage
 
 ### Bucket
@@ -103,6 +122,8 @@ Kolom di tabel `events` (tabel milik Allan, kolom ini diisi oleh Evan):
 | `proposal` | privat | 5 MB | application/pdf | `{event_id}/{application_id}/proposal.pdf` |
 | `bukti-bayar` | privat | 5 MB | image/png, image/jpeg, application/pdf | `{event_id}/{application_id}/bukti-{timestamp}.{ext}` |
 | `bukti-refund` | privat | 5 MB | image/png, image/jpeg, application/pdf | `{event_id}/{application_id}/refund.{ext}` |
+| `dokumen-acara` | privat | 1 MB | image/png, image/jpeg | `{event_id}/ttd.png`, `{event_id}/cap.png` |
+| `dokumen-acara` | Ketua acara itu | hanya server (route PDF, secret key) |
 
 - Batas ukuran dan tipe file diatur **di bucket**, tidak hanya divalidasi di client.
 - Policy membaca folder dari path: `(storage.foldername(name))[1]::uuid` = `event_id`, `(storage.foldername(name))[2]::uuid` = `application_id`.
@@ -407,6 +428,8 @@ Semua memeriksa peran pemanggil dan status saat ini, berjalan dalam satu transak
 2. Nomor reservasi: `CB-{tahun}-{6 digit}` dari sequence Postgres.
 3. Ukuran file: denah 10 MB, proposal 5 MB, bukti bayar dan bukti refund 5 MB, logo 1 MB.
 4. Bukti bayar disimpan di tabel terpisah `payment_proofs`.
+5. Surat PDF memakai tanda tangan & cap yang diunggah Ketua (bagian 3b); cadangannya cap buatan sistem.
+6. Sudah jalan di repo (Evan): `lib/pdf/SuratKonfirmasi.js`, `lib/pdf/buatSurat.js`, `lib/email/` (kirim email + lampiran PDF lewat Gmail SMTP), `lib/storage.js`, `lib/supabase/*`.
 
 **Yang dibahas Minggu, 13 Des:** Allan meninjau bagian 9 (tabel, enum, RPC). Setelah disepakati, bagian 9 menjadi acuan migrasi.
 
