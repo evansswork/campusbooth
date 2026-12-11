@@ -1,16 +1,14 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
+  // @react-pdf/renderer dijalankan apa adanya di server, tidak dibundel ulang
+  serverExternalPackages: ['@react-pdf/renderer'],
+  // Ikutkan file font ke deploy Vercel untuk route pembuat PDF
+  outputFileTracingIncludes: {
+    '/api/**': [
+      './node_modules/@fontsource/montserrat/files/montserrat-latin-*-normal.woff',
+      './node_modules/@fontsource/inter/files/inter-latin-*-normal.woff',
+    ],
   },
-};
+}
 
-export default nextConfig;
+export default nextConfig
