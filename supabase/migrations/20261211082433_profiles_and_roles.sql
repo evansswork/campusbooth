@@ -1,3 +1,7 @@
+-- ============================================================
+-- Migrasi 1 : profiles, trigger profil otomatis, fungsi peran
+-- Fitur Doc: 1 (autentikasi), 2 (penunjukan Ketua)
+-- ============================================================
 
 -- Schema privat untuk fungsi pembantu. Tidak terekspos ke Data API.
 create schema if not exists private;
