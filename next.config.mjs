@@ -1,5 +1,17 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Tailwind v4 lewat loader Turbopack
+  turbopack: {
+    rules: {
+      '*.css': { loaders: ['@tailwindcss/turbopack'] },
+    },
+  },
+  // Alias sub-rute /pengajuan-saya/* ke /pengajuan/* agar konsisten dengan link email backend
+  async rewrites() {
+    return [
+      { source: '/pengajuan-saya/:path*', destination: '/pengajuan/:path*' },
+    ]
+  },
   // @react-pdf/renderer dijalankan apa adanya di server, tidak dibundel ulang
   serverExternalPackages: ['@react-pdf/renderer'],
   // Ikutkan file font ke deploy Vercel untuk route pembuat PDF

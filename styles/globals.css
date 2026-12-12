@@ -1,26 +1,167 @@
 @import "tailwindcss";
 
+/* Token desain CampusBooth · Tema A1 Noir & Champagne (Figma 01 · Design System). */
+@theme {
+  /* Base & Surfaces */
+  --color-bg: #131312;
+  --color-canvas: #131312;
+  --color-surface: #1c1b19;
+  --color-surface-2: #24221f;
+  --color-line: #2e2b27;
+
+  /* Champagne / Primary / Gold */
+  --color-primary: #e5d5bc;
+  --color-primary-hover: #d2bc98;
+  --color-primary-soft: #2a2620;
+  --color-gold: #e5d5bc;
+  --color-gold-soft: #2a2620;
+  --color-tan: #c9a97a;
+
+  /* Brand ramp aliases for utility classes */
+  --color-brand-50: #2a2620;
+  --color-brand-100: #352f27;
+  --color-brand-200: #524739;
+  --color-brand-300: #8c7a57;
+  --color-brand-400: #c9a97a;
+  --color-brand-500: #d2bc98;
+  --color-brand-600: #e5d5bc;
+  --color-brand-700: #f1e6d2;
+  --color-brand-800: #faf6f0;
+  --color-brand-900: #131312;
+
+  /* Typography colors */
+  --color-ink: #f2eee7;
+  --color-ink-2: #b9b2a7;
+  --color-muted: #938d83;
+
+  /* Status: Tersedia / Approved / Confirmed */
+  --color-tersedia: #9fd8c0;
+  --color-tersedia-soft: #1b2a24;
+  --color-tersedia-ink: #a9e0c9;
+
+  /* Status: Dipesan / Pending Payment / Refund */
+  --color-dipesan: #d98fa3;
+  --color-dipesan-soft: #2e1f24;
+  --color-dipesan-ink: #ebb0c0;
+
+  /* Status: Terisi / Neutral / Closed */
+  --color-terisi: #6f6a62;
+  --color-terisi-soft: #24221f;
+  --color-terisi-ink: #b9b2a7;
+
+  /* Status: Danger / Rejected / Error */
+  --color-danger: #e5484d;
+  --color-danger-soft: #331a1b;
+  --color-danger-ink: #f7a8a3;
+
+  /* Status: Info / Review / Notice */
+  --color-info: #9db4e8;
+  --color-info-soft: #1d2230;
+  --color-info-ink: #bacbf2;
+
+  /* Legacy semantic aliases */
+  --color-ok: #9fd8c0;
+  --color-warn: #d98fa3;
+  --color-bad: #e5484d;
+
+  --font-sans: var(--font-inter, "Inter"), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-jakarta, "Plus Jakarta Sans"), var(--font-montserrat, "Montserrat"), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-card: 1.25rem;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
+  background-color: #131312;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  min-height: 100vh;
+  background-color: var(--color-bg);
+  background-image:
+    radial-gradient(ellipse 65% 40% at 85% 0%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0) 70%),
+    radial-gradient(ellipse 50% 35% at 10% 18%, rgba(201, 169, 122, 0.05) 0%, rgba(201, 169, 122, 0) 70%);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+}
+
+/* Focus ring champagne 2px dengan jarak 2px (sesuai 01 · Design System) */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Shimmer skeleton (D17 · Memuat denah) */
+@keyframes cb-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #1c1b19 25%, #2a2620 50%, #1c1b19 75%);
+  background-size: 200% 100%;
+  animation: cb-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Toast slide-in (D18) */
+@keyframes cb-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toast-in {
+  animation: cb-toast-in 240ms ease-out both;
+}
+
+/* Bottom sheet slide-up (M05) */
+@keyframes cb-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sheet-up {
+  animation: cb-sheet-up 280ms ease-out both;
+}
+
+/* Marquee pita acara di Beranda (D01) */
+@keyframes cb-marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.cb-marquee {
+  animation: cb-marquee 32s linear infinite;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
