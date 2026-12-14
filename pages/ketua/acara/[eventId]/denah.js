@@ -198,9 +198,10 @@ export default function DenahPage({
   }
 
   function mulaiInteraksiKanvas(e, booth, mode) {
-    if (booth.locked || !kanvasRef.current) return;
     e.stopPropagation();
     dispatch({ type: 'PILIH_BOOTH', id: booth.id });
+
+    if (booth.locked || !kanvasRef.current) return;
 
     const rect = kanvasRef.current.getBoundingClientRect();
     const startX = e.clientX;
@@ -567,7 +568,11 @@ export default function DenahPage({
 
               <div
                 ref={kanvasRef}
-                onClick={() => dispatch({ type: 'PILIH_BOOTH', id: null })}
+                onPointerDown={(e) => {
+                  if (e.target === e.currentTarget) {
+                    dispatch({ type: 'PILIH_BOOTH', id: null });
+                  }
+                }}
                 style={{ aspectRatio: rasioAspek }}
                 className="relative w-full overflow-hidden rounded-xl border border-neutral-300 bg-neutral-100 select-none"
               >
@@ -600,6 +605,7 @@ export default function DenahPage({
                   return (
                     <div
                       key={b.id}
+                      onClick={(e) => e.stopPropagation()}
                       onPointerDown={(e) => mulaiInteraksiKanvas(e, b, 'drag')}
                       style={{
                         left: `${b.x_pct}%`,
@@ -608,7 +614,7 @@ export default function DenahPage({
                         height: `${b.h_pct}%`,
                       }}
                       className={`absolute border-2 rounded-md flex flex-col items-center justify-center text-center px-1 transition-shadow ${
-                        b.locked ? 'cursor-not-allowed' : 'cursor-move'
+                        b.locked ? 'cursor-pointer' : 'cursor-move'
                       } ${gayaKotak}`}
                     >
                       <span className="text-xs font-bold leading-tight truncate max-w-full">
@@ -622,6 +628,7 @@ export default function DenahPage({
 
                       {!b.locked && terpilih && (
                         <div
+                          onClick={(e) => e.stopPropagation()}
                           onPointerDown={(e) =>
                             mulaiInteraksiKanvas(e, b, 'resize')
                           }
