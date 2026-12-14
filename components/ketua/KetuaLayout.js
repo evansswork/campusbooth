@@ -113,7 +113,7 @@ export default function KetuaLayout({
 
       {/* Sidebar */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-40 w-[270px] shrink-0 bg-[#171715] text-white flex flex-col justify-between transition-transform duration-200 ${
+        className={`fixed md:sticky md:top-0 md:h-screen md:overflow-y-auto inset-y-0 left-0 z-40 w-[270px] shrink-0 bg-[#171715] text-white flex flex-col justify-between transition-transform duration-200 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
