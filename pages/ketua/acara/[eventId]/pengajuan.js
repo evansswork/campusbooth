@@ -130,7 +130,6 @@ export async function getServerSideProps(context) {
     (p) => !['cancelled', 'withdrawn'].includes(String(p.status || '').toLowerCase())
   );
 
-  // Ambil profil pemilik usaha & riwayat partisipasi di acara lain
   const vendorIds = Array.from(
     new Set(
       pengajuanAktif
@@ -238,9 +237,10 @@ export default function PengajuanPage({
   const [alasanTolak, setAlasanTolak] = useState('');
   const [pesan, setPesan] = useState(null);
 
+  const isDraft = String(acara.status || '').toLowerCase() === 'draft';
   const bolehKelola = member?.role === 'ketua';
+  const bisaAmbilKeputusan = bolehKelola && !isDraft;
 
-  // Hitung jumlah pengajuan per tab
   const hitunganTab = useMemo(() => {
     const res = { pending: 0, approved: 0, rejected: 0 };
     daftar.forEach((item) => {
@@ -250,12 +250,10 @@ export default function PengajuanPage({
     return res;
   }, [daftar]);
 
-  // Daftar pengajuan pada tab yang sedang dibuka
   const daftarTersaring = useMemo(() => {
     return daftar.filter((item) => kategorikanStatus(item.status) === tabAktif);
   }, [daftar, tabAktif]);
 
-  // Deteksi booth yang diperebutkan (> 1 pengajuan menunggu review pada booth yang sama)
   const konflikBoothMap = useMemo(() => {
     const map = {};
     daftar.forEach((item) => {
@@ -295,7 +293,8 @@ export default function PengajuanPage({
   }
 
   async function handleBukaProposal(item) {
-    const pathFile = item.proposal_path || item.proposal_file_path || item.document_path;
+    const pathFile =
+      item.proposal_path || item.proposal_file_path || item.document_path;
     if (!pathFile) {
       setPesan({ jenis: 'error', teks: 'File proposal tidak ditemukan.' });
       return;
@@ -326,7 +325,7 @@ export default function PengajuanPage({
   }
 
   async function handleSetujui() {
-    if (!itemTerpilih || !bolehKelola) return;
+    if (!itemTerpilih || !bisaAmbilKeputusan) return;
 
     setSedangProses(true);
     setPesan(null);
@@ -334,7 +333,6 @@ export default function PengajuanPage({
     try {
       const supabase = createClient();
 
-      // Panggil RPC review_application jika tersedia di backend
       const { error: rpcErr } = await supabase.rpc('review_application', {
         p_application_id: itemTerpilih.id,
         p_action: 'approve',
@@ -342,7 +340,6 @@ export default function PengajuanPage({
       });
 
       if (rpcErr) {
-        // Fallback update langsung jika nama RPC berbeda
         const { error: updErr } = await supabase
           .from('applications')
           .update({
@@ -353,7 +350,6 @@ export default function PengajuanPage({
 
         if (updErr) throw updErr;
 
-        // Tolak otomatis pengajuan lain untuk booth yang sama
         if (itemTerpilih.booth_id) {
           await supabase
             .from('applications')
@@ -408,7 +404,7 @@ export default function PengajuanPage({
 
   async function handleTolak(e) {
     e.preventDefault();
-    if (!itemTerpilih || !bolehKelola) return;
+    if (!itemTerpilih || !bisaAmbilKeputusan) return;
 
     const alasan = alasanTolak.trim();
     if (!alasan) return;
@@ -475,8 +471,10 @@ export default function PengajuanPage({
       acara.registration_end ||
       acara.start_date
   );
+  const tanggalDraf = formatTanggalLengkap(
+    acara.updated_at || acara.created_at
+  );
 
-  // Hitung detail untuk item terpilih
   const kodeBoothTerpilih =
     itemTerpilih?.booths?.code || itemTerpilih?.booth_code || '-';
   const lebarBoothM = itemTerpilih?.booths?.w_pct
@@ -529,7 +527,13 @@ export default function PengajuanPage({
               </h1>
               <p className="text-xs text-[#8E877D] pt-1">
                 {hitunganTab.pending} menunggu review
-                {tanggalTutup ? ` · pendaftaran tutup ${tanggalTutup}` : ''}
+                {isDraft
+                  ? tanggalDraf
+                    ? ` · acara Draf sejak ${tanggalDraf}`
+                    : ' · acara sedang Draf'
+                  : tanggalTutup
+                    ? ` · pendaftaran tutup ${tanggalTutup}`
+                    : ''}
               </p>
             </div>
 
@@ -571,6 +575,48 @@ export default function PengajuanPage({
             </div>
           </div>
 
+          {/* Banner K17: Review Dijeda (Acara Draf) */}
+          {isDraft && (
+            <div className="rounded-2xl bg-[#1A202C] border border-[#2B374D] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="mt-0.5 text-[#88A8E6] shrink-0">
+                  <svg
+                    className="w-5 h-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <polyline points="12 6 12 12 16 14" />
+                  </svg>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-[#DCE6F7]">
+                    Review dijeda: acara sedang Draf
+                  </p>
+                  <p className="text-xs text-[#9BB0D4] leading-relaxed">
+                    Pengajuan yang sudah masuk tetap tersimpan dengan status
+                    Menunggu Review. Setujui dan Tolak aktif lagi setelah denah
+                    diterbitkan ulang. Pengajuan baru ditutup sementara.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  router.push(
+                    `/ketua/acara/${acara.slug || acara.id}/denah`
+                  )
+                }
+                className="px-4 py-2.5 rounded-xl bg-[#273142] border border-[#3B4A63] text-xs font-bold text-[#E6EEFA] hover:bg-[#323F54] transition shrink-0 self-start sm:self-center"
+              >
+                Buka editor denah
+              </button>
+            </div>
+          )}
+
           {/* Notifikasi Feedback Aksi */}
           {pesan && (
             <div
@@ -588,7 +634,6 @@ export default function PengajuanPage({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Kolom Kiri: Tabel Daftar Pengajuan */}
             <div className="lg:col-span-7 bg-[#191816] rounded-2xl border border-[#2B2927] overflow-hidden">
-              {/* Header Tabel */}
               <div className="grid grid-cols-12 px-5 py-3.5 border-b border-[#262422] text-[11px] font-medium text-[#8C857B]">
                 <div className="col-span-5">Usaha</div>
                 <div className="col-span-2">Booth</div>
@@ -596,7 +641,6 @@ export default function PengajuanPage({
                 <div className="col-span-2 text-right">Dikirim</div>
               </div>
 
-              {/* Isi Baris Tabel */}
               {daftarTersaring.length === 0 ? (
                 <div className="px-6 py-14 text-center text-xs text-[#7D766D]">
                   Belum ada pengajuan pada kategori ini.
@@ -621,12 +665,9 @@ export default function PengajuanPage({
                         type="button"
                         onClick={() => setSelectedId(item.id)}
                         className={`w-full text-left grid grid-cols-12 items-start px-5 py-4 transition ${
-                          terpilih
-                            ? 'bg-[#26221D]'
-                            : 'hover:bg-[#1F1D1B]'
+                          terpilih ? 'bg-[#26221D]' : 'hover:bg-[#1F1D1B]'
                         }`}
                       >
-                        {/* Usaha + Pemilik + Badge Perlu Ditinjau */}
                         <div className="col-span-5 pr-3">
                           <p className="text-sm font-bold text-[#F5F2EC] leading-snug">
                             {item.business_name}
@@ -642,7 +683,6 @@ export default function PengajuanPage({
                           )}
                         </div>
 
-                        {/* Kode Booth */}
                         <div className="col-span-2 pt-0.5">
                           <span
                             className={`text-xs font-bold ${
@@ -655,12 +695,10 @@ export default function PengajuanPage({
                           </span>
                         </div>
 
-                        {/* Kategori */}
                         <div className="col-span-3 pt-0.5 text-xs text-[#B8B1A6]">
                           {item.category}
                         </div>
 
-                        {/* Tanggal Dikirim */}
                         <div className="col-span-2 pt-0.5 text-right text-xs text-[#9D968C]">
                           {formatTanggalPendek(item.created_at)}
                         </div>
@@ -670,7 +708,6 @@ export default function PengajuanPage({
                 </div>
               )}
 
-              {/* Footer Peringatan Booth Diperebutkan */}
               {tabAktif === 'pending' && daftarKonflikGanda.length > 0 && (
                 <div className="px-5 py-3.5 border-t border-[#262422] bg-[#171614] space-y-1">
                   {daftarKonflikGanda.map((konflik) => (
@@ -699,7 +736,6 @@ export default function PengajuanPage({
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {/* Nama Usaha + Status Badge */}
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <h2 className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight">
@@ -758,7 +794,6 @@ export default function PengajuanPage({
 
                   {/* Kartu File Proposal */}
                   <div className="flex items-center gap-4 p-4 rounded-2xl bg-[#151413] border border-[#282623]">
-                    {/* Ikon Dokumen */}
                     <div className="w-12 h-14 rounded-lg bg-[#23211E] border border-[#34312D] flex flex-col justify-center px-2.5 gap-1.5 shrink-0">
                       <span className="h-0.5 w-full bg-[#5C574F] rounded" />
                       <span className="h-0.5 w-full bg-[#5C574F] rounded" />
@@ -819,16 +854,24 @@ export default function PengajuanPage({
                     )}
                   </div>
 
-                  {/* Banner Informasi Persetujuan */}
-                  {kategoriTerpilih === 'pending' && (
-                    <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#1C212E] border border-[#2C354A] text-[11px] text-[#A8B8DC] leading-relaxed">
-                      <span className="text-xs mt-0.5">⚠</span>
-                      <span>
-                        Persetujuan pertama akan mengunci denah. Harga sudah
-                        terkunci sejak terbit.
-                      </span>
-                    </div>
-                  )}
+                  {/* Banner Informasi Persetujuan / Penundaan Draf */}
+                  {kategoriTerpilih === 'pending' &&
+                    (isDraft ? (
+                      <div className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-[#1C212E] border border-[#2C354A] text-[11px] text-[#A8B8DC] leading-relaxed">
+                        <span className="text-xs shrink-0">⚠</span>
+                        <span>
+                          Keputusan ditunda sampai acara terbit lagi.
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#1C212E] border border-[#2C354A] text-[11px] text-[#A8B8DC] leading-relaxed">
+                        <span className="text-xs mt-0.5">⚠</span>
+                        <span>
+                          Persetujuan pertama akan mengunci denah. Harga sudah
+                          terkunci sejak terbit.
+                        </span>
+                      </div>
+                    ))}
 
                   {/* Alasan Penolakan (jika tab Ditolak) */}
                   {kategoriTerpilih === 'rejected' &&
@@ -847,20 +890,21 @@ export default function PengajuanPage({
                       <button
                         type="button"
                         onClick={handleSetujui}
-                        disabled={sedangProses}
-                        className="py-3 px-4 rounded-xl bg-[#A3D9BE] text-[#14261D] text-xs font-bold hover:opacity-90 disabled:opacity-50 transition"
+                        disabled={sedangProses || isDraft}
+                        className="py-3 px-4 rounded-xl bg-[#A3D9BE] text-[#14261D] text-xs font-bold hover:opacity-90 disabled:opacity-35 disabled:cursor-not-allowed transition"
                       >
                         {sedangProses ? 'Memproses...' : 'Setujui'}
                       </button>
                       <button
                         type="button"
                         onClick={() => {
+                          if (isDraft) return;
                           setPresetAlasan(PRESET_ALASAN_TOLAK[0].label);
                           setAlasanTolak(PRESET_ALASAN_TOLAK[0].template);
                           setModalTolak(true);
                         }}
-                        disabled={sedangProses}
-                        className="py-3 px-4 rounded-xl bg-[#381E1F] border border-[#542B2D] text-[#F2A7A7] text-xs font-bold hover:bg-[#452425] disabled:opacity-50 transition"
+                        disabled={sedangProses || isDraft}
+                        className="py-3 px-4 rounded-xl bg-[#381E1F] border border-[#542B2D] text-[#F2A7A7] text-xs font-bold hover:bg-[#452425] disabled:opacity-35 disabled:cursor-not-allowed transition"
                       >
                         Tolak dengan alasan
                       </button>
@@ -875,13 +919,12 @@ export default function PengajuanPage({
         {/* ================================================================= */}
         {/* MODAL KONFIRMASI TOLAK PROPOSAL                                   */}
         {/* ================================================================= */}
-        {modalTolak && itemTerpilih && (
+        {modalTolak && itemTerpilih && !isDraft && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4">
             <form
               onSubmit={handleTolak}
               className="bg-[#1D1B18] border border-[#332F2A] rounded-3xl max-w-md w-full p-6 md:p-7 space-y-5 text-[#F3EFEA] shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
             >
-              {/* Ikon Silang Merah Bulat */}
               <div className="w-10 h-10 rounded-full bg-[#361D1E] border border-[#592B2D] flex items-center justify-center text-[#F26B6B]">
                 <svg
                   className="w-4 h-4"
@@ -895,7 +938,6 @@ export default function PengajuanPage({
                 </svg>
               </div>
 
-              {/* Judul & Penjelasan */}
               <div className="space-y-2">
                 <h3 className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug">
                   Tolak proposal {itemTerpilih.business_name}?
@@ -908,7 +950,6 @@ export default function PengajuanPage({
                 </p>
               </div>
 
-              {/* Label + Preset Chips + Textarea */}
               <div className="space-y-3">
                 <label className="block text-xs font-bold text-[#EAE5DC]">
                   Alasan penolakan
@@ -951,7 +992,6 @@ export default function PengajuanPage({
                 </p>
               </div>
 
-              {/* Tombol Batal & Tolak Proposal */}
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <button
                   type="button"
