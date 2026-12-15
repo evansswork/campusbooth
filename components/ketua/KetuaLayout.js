@@ -31,7 +31,7 @@ export default function KetuaLayout({
     },
     {
       label: 'Acara & kontak',
-      href: `/ketua/acara/${currentEventId}/kontak`,
+      href: `/ketua/acara/${currentEventId}/acara-kontak`,
       ikon: 'acara',
       visible: true,
     },
@@ -55,7 +55,7 @@ export default function KetuaLayout({
     },
     {
       label: 'Panitia & izin',
-      href: `/ketua/acara/${currentEventId}/panitia`,
+      href: `/ketua/acara/${currentEventId}/panitia-izin`,
       ikon: 'panitia',
       visible: isKetua,
     },
