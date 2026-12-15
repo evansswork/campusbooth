@@ -9,6 +9,28 @@ const STATUS_MENUNGGU = ['pending', 'submitted', 'under_review', 'waiting_review
 const STATUS_DISETUJUI = ['approved', 'accepted', 'paid', 'confirmed', 'completed'];
 const STATUS_DITOLAK = ['rejected', 'declined'];
 
+const PRESET_ALASAN_TOLAK = [
+  {
+    label: 'Kategori sudah penuh',
+    template:
+      'Sudah ada 4 tenant kopi di baris A. Silakan ajukan booth di baris C yang masih kosong.',
+  },
+  {
+    label: 'Proposal kurang lengkap',
+    template:
+      'Dokumen proposal yang dilampirkan belum memuat informasi produk dan kebutuhan teknis booth secara lengkap.',
+  },
+  {
+    label: 'Produk tidak sesuai tema',
+    template:
+      'Produk atau konsep usaha yang diajukan belum sesuai dengan tema dan ketentuan acara ini.',
+  },
+  {
+    label: 'Lainnya',
+    template: '',
+  },
+];
+
 function kategorikanStatus(status) {
   const s = String(status || '').toLowerCase();
   if (STATUS_DISETUJUI.includes(s)) return 'approved';
@@ -212,6 +234,7 @@ export default function PengajuanPage({
   const [sedangProses, setSedangProses] = useState(false);
   const [sedangBukaProposal, setSedangBukaProposal] = useState(false);
   const [modalTolak, setModalTolak] = useState(false);
+  const [presetAlasan, setPresetAlasan] = useState(PRESET_ALASAN_TOLAK[0].label);
   const [alasanTolak, setAlasanTolak] = useState('');
   const [pesan, setPesan] = useState(null);
 
@@ -268,6 +291,7 @@ export default function PengajuanPage({
     if (sedangProses) return;
     setModalTolak(false);
     setAlasanTolak('');
+    setPresetAlasan(PRESET_ALASAN_TOLAK[0].label);
   }
 
   async function handleBukaProposal(item) {
@@ -423,6 +447,7 @@ export default function PengajuanPage({
       setDaftar(daftarBaru);
       setModalTolak(false);
       setAlasanTolak('');
+      setPresetAlasan(PRESET_ALASAN_TOLAK[0].label);
 
       const sisaTab = daftarBaru.filter(
         (i) => kategorikanStatus(i.status) === tabAktif
@@ -830,7 +855,8 @@ export default function PengajuanPage({
                       <button
                         type="button"
                         onClick={() => {
-                          setAlasanTolak('');
+                          setPresetAlasan(PRESET_ALASAN_TOLAK[0].label);
+                          setAlasanTolak(PRESET_ALASAN_TOLAK[0].template);
                           setModalTolak(true);
                         }}
                         disabled={sedangProses}
@@ -850,112 +876,98 @@ export default function PengajuanPage({
         {/* MODAL KONFIRMASI TOLAK PROPOSAL                                   */}
         {/* ================================================================= */}
         {modalTolak && itemTerpilih && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4">
             <form
               onSubmit={handleTolak}
-              className="relative bg-[#1B1916] border border-[#322E28] rounded-3xl max-w-md w-full overflow-hidden text-[#F3EFEA] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+              className="bg-[#1D1B18] border border-[#332F2A] rounded-3xl max-w-md w-full p-6 md:p-7 space-y-5 text-[#F3EFEA] shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
             >
-              {/* Header Modal */}
-              <div className="px-6 pt-6 pb-5 border-b border-[#292621]">
-                <div className="flex items-center justify-between gap-3 mb-4">
-                  <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#331B1C] border border-[#592B2D] text-[#F49B9B] text-[11px] font-semibold tracking-wide">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#EF5350]" />
-                    Keputusan Penolakan
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={tutupModalTolak}
-                    disabled={sedangProses}
-                    aria-label="Tutup modal"
-                    className="w-8 h-8 rounded-full bg-[#24211D] border border-[#34302A] flex items-center justify-center text-[#9D968C] hover:text-[#F7F4EF] hover:border-[#4B463E] transition disabled:opacity-40"
-                  >
-                    <svg
-                      className="w-3.5 h-3.5"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                    >
-                      <line x1="18" y1="6" x2="6" y2="18" strokeLinecap="round" />
-                      <line x1="6" y1="6" x2="18" y2="18" strokeLinecap="round" />
-                    </svg>
-                  </button>
-                </div>
-
-                <h3 className="text-xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug">
-                  Tolak proposal {itemTerpilih.business_name}?
-                </h3>
-                <p className="text-xs text-[#9D968C] leading-relaxed mt-1.5">
-                  Alasan dikirim ke tenant lewat email dan tampil di halaman{' '}
-                  <span className="text-[#D6D0C7] font-medium">
-                    Pengajuan Saya
-                  </span>
-                  .
-                </p>
-
-                {/* Ringkasan Booth & Pemilik */}
-                <div className="mt-4 flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#141312] border border-[#282520]">
-                  <div className="min-w-0">
-                    <p className="text-[11px] text-[#8C857B]">Pendaftar</p>
-                    <p className="text-xs font-semibold text-[#EAE5DC] truncate">
-                      {itemTerpilih.owner_name}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-[11px] text-[#8C857B]">
-                      Booth {kodeBoothTerpilih}
-                    </p>
-                    <p className="text-xs font-bold text-[#8CE0B5]">
-                      Tetap Tersedia
-                    </p>
-                  </div>
-                </div>
+              {/* Ikon Silang Merah Bulat */}
+              <div className="w-10 h-10 rounded-full bg-[#361D1E] border border-[#592B2D] flex items-center justify-center text-[#F26B6B]">
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                >
+                  <line x1="18" y1="6" x2="6" y2="18" strokeLinecap="round" />
+                  <line x1="6" y1="6" x2="18" y2="18" strokeLinecap="round" />
+                </svg>
               </div>
 
-              {/* Body Form Alasan */}
-              <div className="p-6 space-y-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-bold text-[#EAE5DC]">
-                      Alasan penolakan
-                    </label>
-                    <span className="text-[11px] text-[#8C857B]">Wajib diisi</span>
-                  </div>
+              {/* Judul & Penjelasan */}
+              <div className="space-y-2">
+                <h3 className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug">
+                  Tolak proposal {itemTerpilih.business_name}?
+                </h3>
+                <p className="text-xs text-[#9D968C] leading-relaxed">
+                  Alasan dikirim ke tenant lewat email dan tampil di halaman
+                  Pengajuan Saya. Booth {kodeBoothTerpilih} tetap{' '}
+                  <span className="font-bold text-[#F3EFEA]">Tersedia</span>{' '}
+                  untuk tenant lain.
+                </p>
+              </div>
 
-                  <textarea
-                    rows={4}
-                    required
-                    autoFocus
-                    placeholder="Tuliskan alasan penolakan secara jelas dan sopan agar tenant dapat memahaminya..."
-                    value={alasanTolak}
-                    onChange={(e) => setAlasanTolak(e.target.value)}
-                    className="w-full px-3.5 py-3 rounded-xl bg-[#131211] border border-[#34302A] text-xs text-[#F3EFEA] placeholder:text-[#6E685F] leading-relaxed focus:outline-none focus:border-[#E5D5BC] transition"
-                  />
+              {/* Label + Preset Chips + Textarea */}
+              <div className="space-y-3">
+                <label className="block text-xs font-bold text-[#EAE5DC]">
+                  Alasan penolakan
+                </label>
 
-                  <p className="text-[11px] text-[#8C857B]">
-                    Pengajuan lain untuk booth ini tidak terpengaruh.
-                  </p>
+                <div className="flex flex-wrap gap-2">
+                  {PRESET_ALASAN_TOLAK.map((preset) => {
+                    const aktif = presetAlasan === preset.label;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setPresetAlasan(preset.label);
+                          setAlasanTolak(preset.template);
+                        }}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+                          aktif
+                            ? 'bg-[#E5D5BC] text-[#171614]'
+                            : 'bg-[#141312] border border-[#2C2A26] text-[#B8B1A6] hover:border-[#4A4640] hover:text-[#F3EFEA]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Tombol Aksi */}
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <button
-                    type="button"
-                    disabled={sedangProses}
-                    onClick={tutupModalTolak}
-                    className="py-2.5 px-4 rounded-xl bg-[#25221E] border border-[#34302A] text-xs font-bold text-[#E8E3DA] hover:bg-[#2F2B26] transition disabled:opacity-40"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={sedangProses || !alasanTolak.trim()}
-                    className="py-2.5 px-4 rounded-xl bg-[#EF5350] text-[#171614] text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
-                  >
-                    {sedangProses ? 'Menolak...' : 'Tolak proposal'}
-                  </button>
-                </div>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="Tulis alasan penolakan yang jelas untuk tenant..."
+                  value={alasanTolak}
+                  onChange={(e) => setAlasanTolak(e.target.value)}
+                  className="w-full px-3.5 py-3 rounded-xl bg-[#141312] border border-[#8E8577] text-xs text-[#F3EFEA] leading-relaxed focus:outline-none focus:border-[#E5D5BC]"
+                />
+
+                <p className="text-[11px] text-[#8C857B]">
+                  Pengajuan lain untuk booth ini tidak terpengaruh.
+                </p>
+              </div>
+
+              {/* Tombol Batal & Tolak Proposal */}
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={sedangProses}
+                  onClick={tutupModalTolak}
+                  className="py-2.5 px-4 rounded-xl bg-[#272420] border border-[#38342E] text-xs font-bold text-[#E8E3DA] hover:bg-[#312D28] transition disabled:opacity-40"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={sedangProses || !alasanTolak.trim()}
+                  className="py-2.5 px-4 rounded-xl bg-[#EF5350] text-[#171614] text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
+                >
+                  {sedangProses ? 'Menolak...' : 'Tolak proposal'}
+                </button>
               </div>
             </form>
           </div>
