@@ -1,8 +1,62 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { Ikon, Logo } from './Icon';
 import { createClient } from '@/lib/supabase/component';
+
+function formatRentangTanggalAcara(startStr, endStr) {
+  if (!startStr) return 'jadwal belum diatur';
+  // Tambahkan T00:00:00 untuk kolom bertipe DATE (YYYY-MM-DD) agar tidak bergeser zona waktu
+  const parseDate = (val) =>
+    typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)
+      ? new Date(`${val}T00:00:00`)
+      : new Date(val);
+
+  const s = parseDate(startStr);
+  const e = endStr ? parseDate(endStr) : s;
+  if (Number.isNaN(s.getTime())) return 'jadwal belum diatur';
+
+  const bulanS = s.toLocaleDateString('id-ID', { month: 'short' });
+  const bulanE = e.toLocaleDateString('id-ID', { month: 'short' });
+  const tahunE = e.getFullYear();
+
+  if (
+    s.getDate() === e.getDate() &&
+    s.getMonth() === e.getMonth() &&
+    s.getFullYear() === e.getFullYear()
+  ) {
+    return `${s.getDate()} ${bulanS} ${tahunE}`;
+  }
+  if (bulanS === bulanE && s.getFullYear() === e.getFullYear()) {
+    return `${s.getDate()}–${e.getDate()} ${bulanE} ${tahunE}`;
+  }
+  return `${s.getDate()} ${bulanS} – ${e.getDate()} ${bulanE} ${tahunE}`;
+}
+
+function getLabelSubInfoAcara(item) {
+  const ev = item.events || {};
+  const rentang = formatRentangTanggalAcara(ev.start_date, ev.end_date);
+
+  if (item.role === 'ketua') {
+    const labelStatus =
+      ev.status === 'published'
+        ? 'Terbit'
+        : ev.status === 'finished'
+        ? 'Selesai'
+        : ev.status === 'cancelled'
+        ? 'Dibatalkan'
+        : 'Draf';
+    return `${labelStatus} · ${rentang}`;
+  }
+
+  const izin = [];
+  if (item.can_edit_map) izin.push('atur denah');
+  if (item.can_verify_payment) izin.push('verifikasi bayar');
+  const teksIzin =
+    izin.length > 0 ? `Izin ${izin.join(' & ')}` : 'Akses panitia';
+
+  return `${teksIzin} · ${rentang}`;
+}
 
 export default function KetuaLayout({
   children,
@@ -13,10 +67,60 @@ export default function KetuaLayout({
 }) {
   const router = useRouter();
   const { eventId } = router.query;
-  const currentEventId = acara?.slug || acara?.id || eventId || 'demo';
+  const currentEventId = acara?.slug || acara?.id || eventId || '';
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [petaTanggalEvents, setPetaTanggalEvents] = useState({});
+  const dropdownRef = useRef(null);
+
+  // Ambil start_date & end_date dari tabel events jika props acaraSaya belum menyertakannya
+  useEffect(() => {
+    let aktif = true;
+    const idsBelumAdaTanggal = (acaraSaya || [])
+      .map((item) => item.events)
+      .filter((ev) => ev && ev.id && !ev.start_date && !petaTanggalEvents[ev.id])
+      .map((ev) => ev.id);
+
+    if (idsBelumAdaTanggal.length === 0) return;
+
+    async function ambilTanggalEvents() {
+      try {
+        const supabase = createClient();
+        const { data } = await supabase
+          .from('events')
+          .select('id, start_date, end_date, status')
+          .in('id', idsBelumAdaTanggal);
+
+        if (aktif && Array.isArray(data) && data.length > 0) {
+          setPetaTanggalEvents((prev) => {
+            const next = { ...prev };
+            data.forEach((row) => {
+              next[row.id] = row;
+            });
+            return next;
+          });
+        }
+      } catch (_) {
+        // Abaikan jika gagal
+      }
+    }
+
+    ambilTanggalEvents();
+    return () => {
+      aktif = false;
+    };
+  }, [acaraSaya]);
+
+  useEffect(() => {
+    function handleClickLuar(e) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickLuar);
+    return () => document.removeEventListener('mousedown', handleClickLuar);
+  }, []);
 
   const isKetua = !member || member.role === 'ketua';
   const canEditMap = isKetua || Boolean(member?.can_edit_map);
@@ -69,10 +173,11 @@ export default function KetuaLayout({
 
   const visibleMenus = allMenus.filter((item) => item.visible);
 
-  const displayName = profil?.full_name || 'Dimas Pratama';
-  const displayEmail = profil?.email || 'dimas@kampus.ac.id';
+  const displayName = profil?.full_name || 'Pengguna';
+  const displayEmail = profil?.email || '';
   const initials = displayName
     .split(' ')
+    .filter(Boolean)
     .map((n) => n[0])
     .slice(0, 2)
     .join('')
@@ -117,7 +222,7 @@ export default function KetuaLayout({
 
       {/* Sidebar */}
       <aside
-        className={`fixed md:sticky md:top-0 md:h-screen md:overflow-y-auto inset-y-0 left-0 z-40 w-[270px] shrink-0 bg-[#171715] text-white flex flex-col justify-between transition-transform duration-200 ${
+        className={`fixed md:sticky md:top-0 md:h-screen inset-y-0 left-0 z-40 w-[270px] shrink-0 bg-[#171715] text-white flex flex-col justify-between transition-transform duration-200 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -137,16 +242,18 @@ export default function KetuaLayout({
             </span>
           </Link>
 
-          {/* Switcher Acara (K20) */}
-          <div className="px-4 mb-4 relative">
+          {/* Switcher Acara & Peran (K20) */}
+          <div ref={dropdownRef} className="px-4 mb-4 relative">
             <button
               type="button"
-              onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="w-full text-left p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition flex items-center justify-between gap-2"
+              onClick={() => setDropdownOpen((prev) => !prev)}
+              className={`w-full text-left p-3 rounded-xl bg-white/5 hover:bg-white/10 border transition flex items-center justify-between gap-2 ${
+                dropdownOpen ? 'border-[#C9A97A]' : 'border-white/10'
+              }`}
             >
               <div className="min-w-0">
                 <p className="text-sm font-semibold truncate">
-                  {acara?.name || 'Bazar Kampus 2026'}
+                  {acara?.name || 'Pilih Acara'}
                 </p>
                 <p className="text-xs text-white/60 mt-0.5">
                   Kamu: {isKetua ? 'Ketua Acara' : 'Panitia'}
@@ -161,15 +268,31 @@ export default function KetuaLayout({
               </span>
             </button>
 
+            {/* Menu Popover K20: Pindah Acara & Peran */}
             {dropdownOpen && (
-              <div className="mt-1.5 rounded-xl bg-[#242421] border border-white/10 shadow-xl overflow-hidden">
-                {acaraSaya.length > 0 && (
-                  <div className="max-h-48 overflow-y-auto py-1">
+              <div className="md:absolute md:left-4 md:top-full mt-2 w-full md:w-[310px] z-50 rounded-2xl bg-[#1E1D1B] border border-[#322F2B] shadow-2xl p-3 space-y-2.5">
+                <p className="px-2 pt-0.5 text-[11px] font-semibold text-[#8C857B]">
+                  Acara dan peranmu
+                </p>
+
+                {acaraSaya.length > 0 ? (
+                  <div className="max-h-60 overflow-y-auto space-y-1.5">
                     {acaraSaya.map((item) => {
                       const ev = item.events;
                       if (!ev) return null;
                       const targetSlug = ev.slug || ev.id;
-                      const isCurrent = targetSlug === currentEventId;
+                      const isCurrent =
+                        ev.id === acara?.id || targetSlug === currentEventId;
+                      const roleKetua = item.role === 'ketua';
+
+                      const evLengkap = {
+                        ...ev,
+                        ...(petaTanggalEvents[ev.id] || {}),
+                        ...(isCurrent && acara ? acara : {}),
+                      };
+
+                      const itemLengkap = { ...item, events: evLengkap };
+
                       return (
                         <Link
                           key={ev.id}
@@ -178,38 +301,105 @@ export default function KetuaLayout({
                             setDropdownOpen(false);
                             setMobileOpen(false);
                           }}
-                          className={`block px-3.5 py-2 text-xs hover:bg-white/10 ${
+                          className={`rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5 transition ${
                             isCurrent
-                              ? 'text-[#E5D5BC] font-semibold'
-                              : 'text-white/80'
+                              ? 'bg-[#292724] border border-[#3E3A34]'
+                              : 'hover:bg-[#252421] border border-transparent'
                           }`}
                         >
-                          <div className="truncate">{ev.name}</div>
-                          <div className="text-[11px] text-white/50 capitalize">
-                            {item.role === 'ketua' ? 'Ketua Acara' : 'Panitia'}{' '}
-                            • {ev.status}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#F5F2EC] truncate">
+                              {evLengkap.name}
+                            </p>
+                            <p className="text-[11px] text-[#9D968C] truncate mt-0.5">
+                              {getLabelSubInfoAcara(itemLengkap)}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                roleKetua
+                                  ? 'bg-[#2D2B27] text-[#E6E1D8]'
+                                  : 'bg-[#20293D] border border-[#303F61] text-[#9AB3EC]'
+                              }`}
+                            >
+                              {roleKetua ? 'Ketua' : 'Panitia'}
+                            </span>
+                            {isCurrent && (
+                              <span className="text-xs font-bold text-[#E5D5BC]">
+                                ✓
+                              </span>
+                            )}
                           </div>
                         </Link>
                       );
                     })}
                   </div>
+                ) : (
+                  <p className="px-2 py-1.5 text-xs text-white/50">
+                    Belum ada acara terdaftar.
+                  </p>
                 )}
-                <Link
-                  href="/ketua/acara"
-                  onClick={() => {
-                    setDropdownOpen(false);
-                    setMobileOpen(false);
-                  }}
-                  className="block px-3.5 py-2.5 text-xs font-medium text-[#E5D5BC] hover:bg-white/10 border-t border-white/10"
-                >
-                  ← Semua acara &amp; draf baru
-                </Link>
+
+                <div className="border-t border-white/10 pt-2 space-y-1">
+                  {currentEventId && (
+                    <Link
+                      href={`/acara/${currentEventId}`}
+                      onClick={() => {
+                        setDropdownOpen(false);
+                        setMobileOpen(false);
+                      }}
+                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#D6D0C7] hover:bg-white/10 hover:text-white transition"
+                    >
+                      <svg
+                        className="w-4 h-4 text-[#9D968C] shrink-0"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      >
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                      <span>Lihat halaman publik acara ini</span>
+                    </Link>
+                  )}
+
+                  <Link
+                    href="/tenant/pengajuan"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      setMobileOpen(false);
+                    }}
+                    className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#D6D0C7] hover:bg-white/10 hover:text-white transition"
+                  >
+                    <Ikon nama="pengajuan" size={16} />
+                    <span>Pengajuan Saya (sebagai tenant)</span>
+                  </Link>
+
+                  <Link
+                    href="/ketua/acara"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      setMobileOpen(false);
+                    }}
+                    className="block px-2.5 py-2 rounded-xl text-xs font-medium text-[#E5D5BC] hover:bg-white/10 transition"
+                  >
+                    ← Semua acara &amp; draf baru
+                  </Link>
+                </div>
+
+                <p className="px-2 pb-0.5 text-[10px] text-[#7D766D] leading-relaxed">
+                  Peran berlaku per acara. Di acara tempatmu jadi Ketua atau
+                  panitia, tombol Ajukan booth nonaktif.
+                </p>
               </div>
             )}
           </div>
 
           {/* Navigasi Utama (K21) */}
-          <nav className="px-3 space-y-1">
+          <nav className="px-3 space-y-1 overflow-y-auto">
             {visibleMenus.map((item) => {
               const isActive = router.asPath.split('?')[0] === item.href;
               return (
