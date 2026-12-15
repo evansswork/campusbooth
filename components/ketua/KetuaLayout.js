@@ -88,12 +88,16 @@ export default function KetuaLayout({
     <div className="min-h-screen flex bg-[#F7F6F3] text-[#171715]">
       {/* Header Mobile */}
       <div className="md:hidden fixed top-0 inset-x-0 z-30 h-14 bg-[#171715] text-white px-4 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
+        <Link
+          href="/ketua/acara"
+          onClick={() => setMobileOpen(false)}
+          className="flex items-center gap-2.5"
+        >
           <Logo />
           <span className="font-semibold tracking-wide text-sm text-[#E5D5BC]">
             CAMPUSBOOTH
           </span>
-        </div>
+        </Link>
         <button
           type="button"
           onClick={() => setMobileOpen(!mobileOpen)}
@@ -119,12 +123,19 @@ export default function KetuaLayout({
       >
         <div>
           {/* Brand Logo */}
-          <div className="px-6 pt-6 pb-4 flex items-center gap-3">
+          <Link
+            href="/ketua/acara"
+            onClick={() => {
+              setDropdownOpen(false);
+              setMobileOpen(false);
+            }}
+            className="px-6 pt-6 pb-4 flex items-center gap-3 hover:opacity-90 transition"
+          >
             <Logo />
             <span className="text-xs font-bold tracking-[0.18em] text-[#E5D5BC]">
               CAMPUSBOOTH
             </span>
-          </div>
+          </Link>
 
           {/* Switcher Acara (K20) */}
           <div className="px-4 mb-4 relative">
@@ -168,12 +179,15 @@ export default function KetuaLayout({
                             setMobileOpen(false);
                           }}
                           className={`block px-3.5 py-2 text-xs hover:bg-white/10 ${
-                            isCurrent ? 'text-[#E5D5BC] font-semibold' : 'text-white/80'
+                            isCurrent
+                              ? 'text-[#E5D5BC] font-semibold'
+                              : 'text-white/80'
                           }`}
                         >
                           <div className="truncate">{ev.name}</div>
                           <div className="text-[11px] text-white/50 capitalize">
-                            {item.role === 'ketua' ? 'Ketua Acara' : 'Panitia'} • {ev.status}
+                            {item.role === 'ketua' ? 'Ketua Acara' : 'Panitia'}{' '}
+                            • {ev.status}
                           </div>
                         </Link>
                       );
@@ -181,14 +195,14 @@ export default function KetuaLayout({
                   </div>
                 )}
                 <Link
-                  href="/ketua"
+                  href="/ketua/acara"
                   onClick={() => {
                     setDropdownOpen(false);
                     setMobileOpen(false);
                   }}
                   className="block px-3.5 py-2.5 text-xs font-medium text-[#E5D5BC] hover:bg-white/10 border-t border-white/10"
                 >
-                  + Semua acara / Buat acara baru
+                  ← Semua acara &amp; draf baru
                 </Link>
               </div>
             )}
