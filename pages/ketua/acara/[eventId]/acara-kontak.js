@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
@@ -13,6 +13,10 @@ function formatTanggalPendek(isoString) {
     month: 'short',
     year: 'numeric',
   });
+}
+
+function formatRupiah(nilai) {
+  return new Intl.NumberFormat('id-ID').format(Number(nilai) || 0);
 }
 
 function toInputDate(isoString) {
@@ -77,22 +81,60 @@ export async function getServerSideProps(context) {
     };
   }
 
-  // Cek jumlah pengajuan disetujui & reservasi terkonfirmasi untuk aturan kunci status
-  const { data: daftarPengajuan } = await supabase
-    .from('applications')
-    .select('id, status')
-    .eq('event_id', acara.id);
+  // Ambil daftar pengajuan & pembayaran untuk hitung dampak status & pembatalan acara
+  const [{ data: daftarPengajuan }, { data: daftarPembayaran }] = await Promise.all([
+    supabase
+      .from('applications')
+      .select('id, status, locked_price, price')
+      .eq('event_id', acara.id),
+    supabase
+      .from('payments')
+      .select('id, status, amount')
+      .eq('event_id', acara.id),
+  ]);
+
+  const apps = daftarPengajuan || [];
+  const pays = daftarPembayaran || [];
 
   const statusDisetujui = ['approved', 'accepted', 'paid', 'confirmed', 'completed'];
   const statusTerkonfirmasi = ['paid', 'confirmed', 'completed'];
+  const statusMenungguReviewBayar = [
+    'pending',
+    'submitted',
+    'under_review',
+    'waiting_review',
+    'approved',
+    'accepted',
+    'unpaid',
+  ];
+  const statusVerifikasi = [
+    'verifying',
+    'pending_verification',
+    'submitted',
+    'under_review',
+  ];
 
-  const jumlahDisetujui = (daftarPengajuan || []).filter((p) =>
+  const jumlahDisetujui = apps.filter((p) =>
     statusDisetujui.includes(String(p.status || '').toLowerCase())
   ).length;
 
-  const jumlahTerkonfirmasi = (daftarPengajuan || []).filter((p) =>
+  const terkonfirmasiList = apps.filter((p) =>
     statusTerkonfirmasi.includes(String(p.status || '').toLowerCase())
-  ).length;
+  );
+
+  const ringkasanBatal = {
+    terkonfirmasiCount: terkonfirmasiList.length,
+    totalRefund: terkonfirmasiList.reduce(
+      (acc, cur) => acc + Number(cur.locked_price ?? cur.price ?? 0),
+      0
+    ),
+    menungguReviewBayarCount: apps.filter((p) =>
+      statusMenungguReviewBayar.includes(String(p.status || '').toLowerCase())
+    ).length,
+    sedangDiverifikasiCount: pays.filter((pay) =>
+      statusVerifikasi.includes(String(pay.status || '').toLowerCase())
+    ).length,
+  };
 
   return {
     props: {
@@ -101,7 +143,7 @@ export async function getServerSideProps(context) {
       member,
       profil: profil || { full_name: 'Ketua', email: claims.email || '' },
       jumlahDisetujui,
-      jumlahTerkonfirmasi,
+      ringkasanBatal,
     },
   };
 }
@@ -112,7 +154,12 @@ export default function AcaraKontakPage({
   member,
   profil,
   jumlahDisetujui = 0,
-  jumlahTerkonfirmasi = 0,
+  ringkasanBatal = {
+    terkonfirmasiCount: 0,
+    totalRefund: 0,
+    menungguReviewBayarCount: 0,
+    sedangDiverifikasiCount: 0,
+  },
 }) {
   const router = useRouter();
   const [acara, setAcara] = useState(acaraAwal);
@@ -127,7 +174,9 @@ export default function AcaraKontakPage({
       acaraAwal.registration_open || acaraAwal.registration_start
     ),
     registration_deadline: toInputDateTime(
-      acaraAwal.registration_deadline || acaraAwal.registration_end
+      acaraAwal.registration_deadline ||
+        acaraAwal.registration_closes_at ||
+        acaraAwal.registration_end
     ),
     bank_name: acaraAwal.bank_name || '',
     bank_account_number:
@@ -150,6 +199,8 @@ export default function AcaraKontakPage({
   const [sedangSimpan, setSedangSimpan] = useState(false);
   const [sedangUbahStatus, setSedangUbahStatus] = useState(false);
   const [modalKonfirmasiStatus, setModalKonfirmasiStatus] = useState(null);
+  const [alasanBatal, setAlasanBatal] = useState('');
+  const [konfirmasiKetikBatal, setKonfirmasiKetikBatal] = useState('');
   const [pesan, setPesan] = useState(null);
 
   const statusSaatIni = String(acara.status || 'draft').toLowerCase();
@@ -163,8 +214,23 @@ export default function AcaraKontakPage({
     acara.published_at || acara.created_at
   );
 
+  const bisaKonfirmasiBatal = useMemo(() => {
+    return (
+      alasanBatal.trim().length > 0 &&
+      konfirmasiKetikBatal.trim().toUpperCase() === 'BATALKAN' &&
+      !sedangUbahStatus
+    );
+  }, [alasanBatal, konfirmasiKetikBatal, sedangUbahStatus]);
+
   function ubahField(key, val) {
     setForm((prev) => ({ ...prev, [key]: val }));
+  }
+
+  function tutupModalStatus() {
+    if (sedangUbahStatus) return;
+    setModalKonfirmasiStatus(null);
+    setAlasanBatal('');
+    setKonfirmasiKetikBatal('');
   }
 
   async function handleSimpan(e) {
@@ -230,31 +296,62 @@ export default function AcaraKontakPage({
 
     try {
       const supabase = createClient();
-      const updateFields = { status: statusBaru };
-      if (statusBaru === 'published' && !acara.published_at) {
-        updateFields.published_at = new Date().toISOString();
+
+      if (statusBaru === 'cancelled') {
+        const alasan = alasanBatal.trim();
+
+        // Panggil RPC cancel_event jika tersedia di backend
+        const { error: rpcErr } = await supabase.rpc('cancel_event', {
+          p_event_id: acara.id,
+          p_reason: alasan,
+        });
+
+        if (rpcErr) {
+          const { error: updErr } = await supabase
+            .from('events')
+            .update({
+              status: 'cancelled',
+              cancellation_reason: alasan,
+              cancelled_at: new Date().toISOString(),
+            })
+            .eq('id', acara.id);
+
+          if (updErr) throw updErr;
+
+          if (ringkasanBatal.terkonfirmasiCount > 0) {
+            await supabase
+              .from('applications')
+              .update({ status: 'waiting_refund' })
+              .eq('event_id', acara.id)
+              .in('status', ['paid', 'confirmed', 'completed']);
+          }
+        }
+
+        setAcara((prev) => ({
+          ...prev,
+          status: 'cancelled',
+          cancellation_reason: alasan,
+        }));
+      } else {
+        const updateFields = { status: statusBaru };
+        if (statusBaru === 'published' && !acara.published_at) {
+          updateFields.published_at = new Date().toISOString();
+        }
+
+        const { data, error } = await supabase
+          .from('events')
+          .update(updateFields)
+          .eq('id', acara.id)
+          .select('*')
+          .single();
+
+        if (error) throw error;
+        if (data) setAcara(data);
       }
 
-      const { data, error } = await supabase
-        .from('events')
-        .update(updateFields)
-        .eq('id', acara.id)
-        .select('*')
-        .single();
-
-      if (error) throw error;
-
-      // Jika acara dibatalkan, ubah reservasi terkonfirmasi menjadi waiting_refund
-      if (statusBaru === 'cancelled' && jumlahTerkonfirmasi > 0) {
-        await supabase
-          .from('applications')
-          .update({ status: 'waiting_refund' })
-          .eq('event_id', acara.id)
-          .in('status', ['paid', 'confirmed', 'completed']);
-      }
-
-      if (data) setAcara(data);
       setModalKonfirmasiStatus(null);
+      setAlasanBatal('');
+      setKonfirmasiKetikBatal('');
       setPesan({
         jenis: 'sukses',
         teks:
@@ -264,7 +361,7 @@ export default function AcaraKontakPage({
             ? 'Acara berhasil diterbitkan ke publik.'
             : statusBaru === 'completed'
             ? 'Acara ditandai Selesai. Halaman feedback & evaluasi kini terbuka.'
-            : 'Acara telah dibatalkan.',
+            : `${form.name} telah dibatalkan. ${ringkasanBatal.terkonfirmasiCount} reservasi terkonfirmasi berstatus Menunggu Refund.`,
       });
       router.replace(router.asPath);
     } catch (err) {
@@ -318,7 +415,7 @@ export default function AcaraKontakPage({
             {bolehKelola && (
               <button
                 type="submit"
-                disabled={sedangSimpan}
+                disabled={sedangSimpan || isCancelled}
                 className="px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 disabled:opacity-50 transition"
               >
                 {sedangSimpan ? 'Menyimpan...' : 'Simpan perubahan'}
@@ -355,7 +452,7 @@ export default function AcaraKontakPage({
                     <input
                       type="text"
                       required
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.name}
                       onChange={(e) => ubahField('name', e.target.value)}
                       placeholder="Bazar Kampus 2026"
@@ -367,7 +464,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Lokasi</label>
                     <input
                       type="text"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.location}
                       onChange={(e) => ubahField('location', e.target.value)}
                       placeholder="Lapangan Rektorat"
@@ -379,7 +476,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Tanggal mulai</label>
                     <input
                       type="date"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.start_date}
                       onChange={(e) => ubahField('start_date', e.target.value)}
                       className={`${inputClass} [color-scheme:dark]`}
@@ -390,7 +487,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Tanggal selesai</label>
                     <input
                       type="date"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.end_date}
                       onChange={(e) => ubahField('end_date', e.target.value)}
                       className={`${inputClass} [color-scheme:dark]`}
@@ -401,7 +498,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Pengajuan dibuka</label>
                     <input
                       type="datetime-local"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.registration_open}
                       onChange={(e) =>
                         ubahField('registration_open', e.target.value)
@@ -414,7 +511,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Pengajuan ditutup</label>
                     <input
                       type="datetime-local"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.registration_deadline}
                       onChange={(e) =>
                         ubahField('registration_deadline', e.target.value)
@@ -436,7 +533,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Bank</label>
                     <input
                       type="text"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.bank_name}
                       onChange={(e) => ubahField('bank_name', e.target.value)}
                       placeholder="Bank Mandiri"
@@ -448,7 +545,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Nomor rekening</label>
                     <input
                       type="text"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.bank_account_number}
                       onChange={(e) =>
                         ubahField('bank_account_number', e.target.value)
@@ -462,7 +559,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Atas nama</label>
                     <input
                       type="text"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.bank_account_name}
                       onChange={(e) =>
                         ubahField('bank_account_name', e.target.value)
@@ -476,7 +573,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Tenggat unggah bukti</label>
                     <input
                       type="text"
-                      disabled={!bolehKelola}
+                      disabled={!bolehKelola || isCancelled}
                       value={form.payment_deadline_label}
                       onChange={(e) =>
                         ubahField('payment_deadline_label', e.target.value)
@@ -495,7 +592,7 @@ export default function AcaraKontakPage({
                   </label>
                   <textarea
                     rows={2}
-                    disabled={!bolehKelola}
+                    disabled={!bolehKelola || isCancelled}
                     value={form.cancellation_policy}
                     onChange={(e) =>
                       ubahField('cancellation_policy', e.target.value)
@@ -518,7 +615,7 @@ export default function AcaraKontakPage({
                   <label className={labelClass}>Nama kontak</label>
                   <input
                     type="text"
-                    disabled={!bolehKelola}
+                    disabled={!bolehKelola || isCancelled}
                     value={form.contact_name}
                     onChange={(e) => ubahField('contact_name', e.target.value)}
                     placeholder="Salsa Nabila"
@@ -530,7 +627,7 @@ export default function AcaraKontakPage({
                   <label className={labelClass}>WhatsApp</label>
                   <input
                     type="text"
-                    disabled={!bolehKelola}
+                    disabled={!bolehKelola || isCancelled}
                     value={form.contact_whatsapp}
                     onChange={(e) =>
                       ubahField('contact_whatsapp', e.target.value)
@@ -544,7 +641,7 @@ export default function AcaraKontakPage({
                   <label className={labelClass}>Email</label>
                   <input
                     type="email"
-                    disabled={!bolehKelola}
+                    disabled={!bolehKelola || isCancelled}
                     value={form.contact_email}
                     onChange={(e) =>
                       ubahField('contact_email', e.target.value)
@@ -558,7 +655,7 @@ export default function AcaraKontakPage({
                   <label className={labelClass}>Jam layanan</label>
                   <input
                     type="text"
-                    disabled={!bolehKelola}
+                    disabled={!bolehKelola || isCancelled}
                     value={form.service_hours}
                     onChange={(e) =>
                       ubahField('service_hours', e.target.value)
@@ -724,17 +821,11 @@ export default function AcaraKontakPage({
 
                       <button
                         type="button"
-                        onClick={() =>
-                          setModalKonfirmasiStatus({
-                            status: 'cancelled',
-                            judul: 'Batalkan Acara Ini?',
-                            deskripsi: `Membatalkan acara akan menghentikan seluruh pengajuan dan pembayaran baru.${
-                              jumlahTerkonfirmasi > 0
-                                ? ` Sebanyak ${jumlahTerkonfirmasi} reservasi terkonfirmasi akan otomatis berubah status menjadi Menunggu Refund.`
-                                : ''
-                            }`,
-                          })
-                        }
+                        onClick={() => {
+                          setAlasanBatal('');
+                          setKonfirmasiKetikBatal('');
+                          setModalKonfirmasiStatus({ status: 'cancelled' });
+                        }}
                         disabled={isCompleted || sedangUbahStatus}
                         className="py-2.5 px-3 rounded-xl bg-[#381E1F] border border-[#542B2D] text-xs font-bold text-[#F2A7A7] hover:bg-[#452425] disabled:opacity-40 transition"
                       >
@@ -745,8 +836,8 @@ export default function AcaraKontakPage({
                     {/* Peringatan Pembatalan di Bawah Tombol */}
                     <p className="text-[11px] text-[#D97878] leading-relaxed">
                       Membatalkan acara menghentikan pengajuan dan pembayaran
-                      baru. {jumlahTerkonfirmasi} reservasi terkonfirmasi akan
-                      berstatus Menunggu Refund.
+                      baru. {ringkasanBatal.terkonfirmasiCount} reservasi
+                      terkonfirmasi akan berstatus Menunggu Refund.
                     </p>
                   </>
                 )}
@@ -754,6 +845,11 @@ export default function AcaraKontakPage({
                 {isCancelled && (
                   <div className="p-3.5 rounded-xl bg-[#331B1C] border border-[#592B2D] text-xs text-[#F28B8B]">
                     Acara ini telah dibatalkan.
+                    {acara.cancellation_reason && (
+                      <span className="block text-[11px] text-[#E6A1A1] mt-1">
+                        Alasan: {acara.cancellation_reason}
+                      </span>
+                    )}
                   </div>
                 )}
               </section>
@@ -761,42 +857,181 @@ export default function AcaraKontakPage({
           </div>
         </form>
 
-        {/* Modal Konfirmasi Ubah Status (Selesai / Batalkan) */}
-        {modalKonfirmasiStatus && (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <div className="bg-[#191816] border border-[#2B2927] rounded-2xl max-w-md w-full p-6 space-y-4 text-[#F3EFEA]">
-              <h3 className="text-base font-bold">
-                {modalKonfirmasiStatus.judul}
-              </h3>
-              <p className="text-xs text-[#9D968C] leading-relaxed">
-                {modalKonfirmasiStatus.deskripsi}
-              </p>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalKonfirmasiStatus(null)}
-                  className="px-4 py-2 rounded-xl border border-[#2E2C29] text-xs font-medium text-[#B8B1A6]"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleUbahStatus(modalKonfirmasiStatus.status)
-                  }
-                  disabled={sedangUbahStatus}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold ${
-                    modalKonfirmasiStatus.status === 'cancelled'
-                      ? 'bg-[#D94A4A] text-white'
-                      : 'bg-[#E5D5BC] text-[#171614]'
-                  } disabled:opacity-40`}
-                >
-                  {sedangUbahStatus ? 'Memproses...' : 'Ya, Lanjutkan'}
-                </button>
+        {/* ================================================================= */}
+        {/* MODAL 1: KONFIRMASI TANDAI SELESAI                                */}
+        {/* ================================================================= */}
+        {modalKonfirmasiStatus &&
+          modalKonfirmasiStatus.status === 'completed' && (
+            <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+              <div className="bg-[#191816] border border-[#2B2927] rounded-2xl max-w-md w-full p-6 space-y-4 text-[#F3EFEA]">
+                <h3 className="text-base font-bold">
+                  {modalKonfirmasiStatus.judul}
+                </h3>
+                <p className="text-xs text-[#9D968C] leading-relaxed">
+                  {modalKonfirmasiStatus.deskripsi}
+                </p>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={tutupModalStatus}
+                    disabled={sedangUbahStatus}
+                    className="px-4 py-2 rounded-xl border border-[#2E2C29] text-xs font-medium text-[#B8B1A6]"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleUbahStatus('completed')}
+                    disabled={sedangUbahStatus}
+                    className="px-4 py-2 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold disabled:opacity-40"
+                  >
+                    {sedangUbahStatus ? 'Memproses...' : 'Ya, Tandai Selesai'}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+
+        {/* ================================================================= */}
+        {/* MODAL 2: KONFIRMASI BATALKAN ACARA                                */}
+        {/* ================================================================= */}
+        {modalKonfirmasiStatus &&
+          modalKonfirmasiStatus.status === 'cancelled' && (
+            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (bisaKonfirmasiBatal) handleUbahStatus('cancelled');
+                }}
+                className="bg-[#1D1B18] border border-[#332F2A] rounded-3xl max-w-md w-full p-6 md:p-7 space-y-5 text-[#F3EFEA] shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
+              >
+                {/* Ikon Peringatan Segitiga Merah */}
+                <div className="w-10 h-10 rounded-full bg-[#361D1E] border border-[#592B2D] flex items-center justify-center text-[#F26B6B]">
+                  <svg
+                    className="w-4 h-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                  >
+                    <path
+                      d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <line
+                      x1="12"
+                      y1="9"
+                      x2="12"
+                      y2="13"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1="12"
+                      y1="17"
+                      x2="12.01"
+                      y2="17"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
+
+                {/* Judul & Penjelasan */}
+                <div className="space-y-2">
+                  <h3 className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug">
+                    Batalkan {form.name}?
+                  </h3>
+                  <p className="text-xs text-[#9D968C] leading-relaxed">
+                    Tindakan ini tidak bisa dibatalkan. Pengajuan dan pembayaran
+                    baru berhenti. Tenant yang sudah lunas mendapat refund penuh
+                    dan diminta mengisi rekening.
+                  </p>
+                </div>
+
+                {/* Kartu Rincian Dampak Pembatalan */}
+                <div className="p-4 rounded-2xl bg-[#271818] border border-[#4D2627] space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#F4A6A6]">
+                      {ringkasanBatal.terkonfirmasiCount} tenant Terkonfirmasi
+                    </span>
+                    <span className="font-semibold text-[#F7D7D7] text-right">
+                      → Menunggu Refund, total Rp
+                      {formatRupiah(ringkasanBatal.totalRefund)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#F4A6A6]">
+                      {ringkasanBatal.menungguReviewBayarCount} Menunggu Review
+                      / Pembayaran
+                    </span>
+                    <span className="text-[#D4A3A3] text-right">
+                      → Dibatalkan
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#F4A6A6]">
+                      {ringkasanBatal.sedangDiverifikasiCount} Sedang
+                      Diverifikasi
+                    </span>
+                    <span className="text-[#D4A3A3] text-right">
+                      → cek dana dulu, masuk = Refund
+                    </span>
+                  </div>
+                </div>
+
+                {/* Input Alasan Pembatalan */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[#EAE5DC]">
+                    Alasan pembatalan (dikirim ke semua tenant)
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    placeholder="Tuliskan alasan pembatalan acara untuk seluruh tenant..."
+                    value={alasanBatal}
+                    onChange={(e) => setAlasanBatal(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#131211] border border-[#34302A] text-xs text-[#F3EFEA] leading-relaxed focus:outline-none focus:border-[#E5D5BC]"
+                  />
+                </div>
+
+                {/* Input Konfirmasi Ketik BATALKAN */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[#EAE5DC]">
+                    Ketik BATALKAN untuk melanjutkan
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="BATALKAN"
+                    value={konfirmasiKetikBatal}
+                    onChange={(e) => setKonfirmasiKetikBatal(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#131211] border border-[#34302A] text-xs font-semibold tracking-wider text-[#F3EFEA] uppercase focus:outline-none focus:border-[#EF5350]"
+                  />
+                </div>
+
+                {/* Tombol Kembali & Batalkan Acara */}
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={sedangUbahStatus}
+                    onClick={tutupModalStatus}
+                    className="py-2.5 px-4 rounded-xl bg-[#272420] border border-[#38342E] text-xs font-bold text-[#E8E3DA] hover:bg-[#312D28] transition disabled:opacity-40"
+                  >
+                    Kembali
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!bisaKonfirmasiBatal}
+                    className="py-2.5 px-4 rounded-xl bg-[#EF5350] text-[#171614] text-xs font-bold hover:opacity-90 disabled:opacity-35 transition"
+                  >
+                    {sedangUbahStatus ? 'Membatalkan...' : 'Batalkan acara'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
       </div>
     </KetuaLayout>
   );
