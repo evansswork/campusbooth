@@ -1,75 +1,55 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/router';
+import { useMemo, useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
-import { BUCKET } from '@/lib/storage';
 
-function formatRupiah(nilai) {
-  return new Intl.NumberFormat('id-ID').format(Number(nilai) || 0);
+function formatRupiah(nominal) {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(Number(nominal) || 0);
 }
 
-function formatWaktuPendek(isoString) {
-  if (!isoString) return '-';
-  const d = new Date(isoString);
+function formatTanggalLengkap(tanggalStr) {
+  if (!tanggalStr) return '-';
+  const d = new Date(tanggalStr);
   if (Number.isNaN(d.getTime())) return '-';
-  const tgl = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
-  const jam = d
-    .toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-    .replace(':', '.');
-  return `${tgl}, ${jam}`;
-}
-
-function formatWaktuLengkapWIB(isoString) {
-  if (!isoString) return '-';
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return '-';
-  const tgl = d.toLocaleDateString('id-ID', {
+  return d.toLocaleDateString('id-ID', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   });
-  const jam = d
-    .toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-    .replace(':', '.');
-  return `${tgl} · ${jam} WIB`;
 }
 
-function kategorikanPembayaran(item) {
-  const s = String(item.status || '').toLowerCase();
-  const payStatus = String(item.payment_status || '').toLowerCase();
+function formatTanggalJam(tanggalStr) {
+  if (!tanggalStr) return '-';
+  const d = new Date(tanggalStr);
+  if (Number.isNaN(d.getTime())) return '-';
+  const tgl = d.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+  });
+  const jam = d.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return `${tgl}, ${jam.replace(':', '.')} WIB`;
+}
 
-  if (
-    ['waiting_refund', 'refund_pending', 'refunded'].includes(s) ||
-    ['waiting_refund', 'refunded'].includes(payStatus)
-  ) {
-    return 'refund';
-  }
+function maskNomorRekening(noRek) {
+  if (!noRek) return '';
+  const bersih = String(noRek).trim();
+  if (bersih.length <= 6) return bersih;
+  return `${bersih.slice(0, 4)}xxxx${bersih.slice(-2)}`;
+}
 
-  if (
-    ['paid', 'confirmed', 'completed'].includes(s) ||
-    ['verified', 'paid'].includes(payStatus)
-  ) {
-    return 'verified';
-  }
-
-  if (
-    ['payment_submitted', 'verifying', 'under_verification'].includes(s) ||
-    ['submitted', 'verifying', 'pending_verification'].includes(payStatus) ||
-    Boolean(item.payment_proof_path || item.proof_path)
-  ) {
-    return 'verifying';
-  }
-
-  if (['approved', 'accepted', 'waiting_payment'].includes(s)) {
-    const deadline = item.payment_deadline ? new Date(item.payment_deadline) : null;
-    if (deadline && !Number.isNaN(deadline.getTime()) && deadline.getTime() < Date.now()) {
-      return 'overdue';
-    }
-    return 'waiting_proof';
-  }
-
-  return null;
+function singkatNamaPemilik(nama) {
+  if (!nama) return '';
+  const bagian = String(nama).trim().split(/\s+/);
+  if (bagian.length === 1) return bagian[0];
+  return `${bagian[0]} ${bagian[bagian.length - 1][0]}.`;
 }
 
 export async function getServerSideProps(context) {
@@ -117,48 +97,48 @@ export async function getServerSideProps(context) {
     };
   }
 
-  // Ambil daftar panitia yang memiliki izin verifikasi pembayaran
-  const { data: anggotaVerifikator } = await supabase
-    .from('event_members')
-    .select('user_id, role, can_verify_payment, profiles(full_name)')
-    .eq('event_id', acara.id)
-    .eq('can_verify_payment', true);
-
-  const namaPanitiaVerifikasi = (anggotaVerifikator || [])
-    .filter((a) => a.role !== 'ketua' && a.profiles?.full_name)
-    .map((a) => a.profiles.full_name.split(' ')[0]);
-
-  // Ambil data pengajuan yang masuk alur pembayaran
+  // Ambil seluruh pengajuan terkait pembayaran & refund beserta data booth & bukti bayar
   const { data: daftarPengajuan } = await supabase
     .from('applications')
     .select(
       `
-      *,
+      id,
+      event_id,
+      booth_id,
+      tenant_id,
+      business_name,
+      status,
+      payment_due_at,
+      refund_bank,
+      refund_account_no,
+      refund_account_name,
+      refund_proof_path,
+      refunded_at,
+      created_at,
       booths (
         id,
         code,
-        price,
-        status
+        price
+      ),
+      payment_proofs (
+        id,
+        file_path,
+        status,
+        rejected_reason,
+        uploaded_at,
+        reviewed_at
       )
     `
     )
     .eq('event_id', acara.id)
-    .order('updated_at', { ascending: false });
-
-  const itemPembayaran = (daftarPengajuan || [])
-    .map((p) => {
-      const kategori = kategorikanPembayaran(p);
-      if (!kategori) return null;
-      return {
-        ...p,
-        kategori_bayar: kategori,
-        business_name:
-          p.business_name || p.brand_name || p.title || 'Tenant',
-        locked_price:
-          p.locked_price ?? p.price ?? p.booths?.price ?? 0,
-      };
-    })
-    .filter(Boolean);
+    .in('status', [
+      'awaiting_payment',
+      'payment_review',
+      'confirmed',
+      'awaiting_refund',
+      'refunded',
+    ])
+    .order('created_at', { ascending: true });
 
   return {
     props: {
@@ -166,360 +146,541 @@ export async function getServerSideProps(context) {
       acaraSaya: acaraSaya || [],
       member,
       profil: profil || { full_name: 'Ketua', email: claims.email || '' },
-      namaPanitiaVerifikasi,
-      pembayaranAwal: itemPembayaran,
+      pengajuanAwal: daftarPengajuan || [],
     },
   };
 }
 
-export default function PembayaranPage({
+export default function PembayaranKetuaPage({
   acara,
   acaraSaya,
   member,
   profil,
-  namaPanitiaVerifikasi = [],
-  pembayaranAwal = [],
+  pengajuanAwal = [],
 }) {
-  const router = useRouter();
-  const [daftar, setDaftar] = useState(pembayaranAwal);
-  const [tabAktif, setTabAktif] = useState('verifying');
-  const [selectedId, setSelectedId] = useState(() => {
-    const pertama = pembayaranAwal.find((p) => p.kategori_bayar === 'verifying');
-    return pertama?.id || pembayaranAwal[0]?.id || null;
+  const [daftarPengajuan, setDaftarPengajuan] = useState(pengajuanAwal);
+  const [filterTab, setFilterTab] = useState('semua');
+
+  // State khusus mode Refund (acara dibatalkan)
+  const [selectedRefundId, setSelectedRefundId] = useState(() => {
+    const pertama =
+      pengajuanAwal.find((a) => a.status === 'awaiting_refund') ||
+      pengajuanAwal.find((a) => a.status === 'refunded');
+    return pertama?.id || null;
   });
+  const [fileBuktiRefund, setFileBuktiRefund] = useState(null);
+  const [sedangProsesRefund, setSedangProsesRefund] = useState(false);
 
-  // Checklist kecocokan bukti transfer
-  const [cekNominal, setCekNominal] = useState(true);
-  const [cekRekening, setCekRekening] = useState(true);
-  const [cekTenggat, setCekTenggat] = useState(true);
+  // State khusus mode Pembayaran Normal
+  const [selectedPayId, setSelectedPayId] = useState(() => {
+    const pertama =
+      pengajuanAwal.find((a) => a.status === 'payment_review') ||
+      pengajuanAwal[0];
+    return pertama?.id || null;
+  });
+  const [alasanTolak, setAlasanTolak] = useState('');
+  const [sedangProsesBayar, setSedangProsesBayar] = useState(false);
 
-  // Form Minta Unggah Ulang
-  const [alasanUlang, setAlasanUlang] = useState('');
-  const [tenggatUlangJam, setTenggatUlangJam] = useState('24');
-
-  // Signed URL bukti bayar & refund
-  const [signedProofUrl, setSignedProofUrl] = useState(null);
-  const [sedangProses, setSedangProses] = useState(false);
   const [pesan, setPesan] = useState(null);
 
-  const bolehVerifikasi =
-    member?.role === 'ketua' || Boolean(member?.can_verify_payment);
+  const isCancelled = acara.status === 'cancelled';
+  const isKetua = member?.role === 'ketua';
+  const bisaVerifikasi = isKetua || Boolean(member?.can_verify_payment);
 
-  const hitunganTab = useMemo(() => {
-    const res = {
-      verifying: 0,
-      waiting_proof: 0,
-      overdue: 0,
-      verified: 0,
-      refund: 0,
-    };
-    daftar.forEach((item) => {
-      const kat = item.kategori_bayar || kategorikanPembayaran(item);
-      if (kat && res[kat] !== undefined) res[kat] += 1;
-    });
-    return res;
-  }, [daftar]);
+  // =========================================================================
+  // DATA & LOGIKA MODE REFUND (ACARA DIBATALKAN - K08)
+  // =========================================================================
+  const daftarRefund = useMemo(() => {
+    return daftarPengajuan
+      .filter((a) => ['awaiting_refund', 'refunded'].includes(a.status))
+      .sort((a, b) => {
+        if (a.status === b.status) return 0;
+        return a.status === 'awaiting_refund' ? -1 : 1;
+      });
+  }, [daftarPengajuan]);
 
-  const daftarTersaring = useMemo(() => {
-    return daftar.filter(
-      (item) => (item.kategori_bayar || kategorikanPembayaran(item)) === tabAktif
+  const ringkasanRefund = useMemo(() => {
+    const menunggu = daftarRefund.filter(
+      (a) => a.status === 'awaiting_refund'
+    ).length;
+    const selesai = daftarRefund.filter((a) => a.status === 'refunded').length;
+    const totalNominal = daftarRefund.reduce(
+      (acc, a) => acc + Number(a.booths?.price || 0),
+      0
     );
-  }, [daftar, tabAktif]);
+    return { menunggu, selesai, totalNominal };
+  }, [daftarRefund]);
 
-  const daftarLewatTenggat = useMemo(() => {
-    return daftar.filter(
-      (item) => (item.kategori_bayar || kategorikanPembayaran(item)) === 'overdue'
+  const itemRefundAktif = useMemo(() => {
+    return (
+      daftarRefund.find((a) => a.id === selectedRefundId) ||
+      daftarRefund[0] ||
+      null
     );
-  }, [daftar]);
+  }, [daftarRefund, selectedRefundId]);
 
-  const itemTerpilih =
-    daftarTersaring.find((i) => i.id === selectedId) ||
-    daftarTersaring[0] ||
-    null;
+  const rekeningLengkap = Boolean(
+    itemRefundAktif?.refund_bank &&
+      itemRefundAktif?.refund_account_no &&
+      itemRefundAktif?.refund_account_name
+  );
 
-  // Muat signed URL dari bucket bukti-bayar setiap kali item terpilih berubah
-  useEffect(() => {
-    let aktif = true;
-    setSignedProofUrl(null);
-    setCekNominal(true);
-    setCekRekening(true);
-    setCekTenggat(true);
-    setAlasanUlang('');
-
-    const pathBukti =
-      itemTerpilih?.payment_proof_path || itemTerpilih?.proof_path;
-    if (!pathBukti) return;
-
-    async function ambilSignedUrl() {
-      try {
-        const supabase = createClient();
-        const { data } = await supabase.storage
-          .from(BUCKET.BUKTI_BAYAR)
-          .createSignedUrl(pathBukti, 60 * 20);
-        if (aktif && data?.signedUrl) {
-          setSignedProofUrl(data.signedUrl);
-        }
-      } catch {
-        // abaikan jika file belum tersedia
-      }
+  async function handleTandaiRefundSelesai() {
+    if (!itemRefundAktif || !isKetua) return;
+    if (!rekeningLengkap) {
+      setPesan({
+        jenis: 'error',
+        teks: 'Data rekening tujuan refund belum diisi oleh tenant.',
+      });
+      return;
+    }
+    if (!fileBuktiRefund) {
+      setPesan({
+        jenis: 'error',
+        teks: 'Pilih file bukti transfer refund terlebih dahulu.',
+      });
+      return;
     }
 
-    ambilSignedUrl();
-    return () => {
-      aktif = false;
-    };
-  }, [itemTerpilih?.id, itemTerpilih?.payment_proof_path, itemTerpilih?.proof_path]);
-
-  function gantiTab(tabBaru) {
-    setTabAktif(tabBaru);
-    setPesan(null);
-    const kandidat = daftar.find(
-      (i) => (i.kategori_bayar || kategorikanPembayaran(i)) === tabBaru
-    );
-    setSelectedId(kandidat?.id || null);
-  }
-
-  async function handleVerifikasiPembayaran() {
-    if (!itemTerpilih || !bolehVerifikasi) return;
-    setSedangProses(true);
+    setSedangProsesRefund(true);
     setPesan(null);
 
     try {
       const supabase = createClient();
+      const ekstensi = fileBuktiRefund.name.split('.').pop() || 'jpg';
+      const storagePath = `${acara.id}/${itemRefundAktif.id}-${Date.now()}.${ekstensi}`;
 
-      // Panggil RPC verify_payment jika tersedia di backend
-      const { error: rpcErr } = await supabase.rpc('verify_payment', {
-        p_application_id: itemTerpilih.id,
-        p_action: 'verify',
-        p_reason: null,
-        p_reupload_hours: null,
-      });
+      // 1. Unggah bukti transfer refund ke storage privat
+      const { error: errUpload } = await supabase.storage
+        .from('refund-proofs')
+        .upload(storagePath, fileBuktiRefund, { upsert: true });
 
-      if (rpcErr) {
-        const { error: updErr } = await supabase
-          .from('applications')
-          .update({
-            status: 'paid',
-            payment_status: 'verified',
-            payment_verified_at: new Date().toISOString(),
-          })
-          .eq('id', itemTerpilih.id);
+      if (errUpload) throw errUpload;
 
-        if (updErr) throw updErr;
-
-        if (itemTerpilih.booth_id) {
-          await supabase
-            .from('booths')
-            .update({ status: 'occupied' })
-            .eq('id', itemTerpilih.booth_id);
+      // 2. Panggil RPC complete_refund sesuai Migrasi 9
+      const { data: updatedApp, error: errRpc } = await supabase.rpc(
+        'complete_refund',
+        {
+          p_application_id: itemRefundAktif.id,
+          p_proof_path: storagePath,
         }
-      }
-
-      const daftarBaru = daftar.map((item) =>
-        item.id === itemTerpilih.id
-          ? {
-              ...item,
-              status: 'paid',
-              payment_status: 'verified',
-              kategori_bayar: 'verified',
-            }
-          : item
       );
 
-      setDaftar(daftarBaru);
-      const sisa = daftarBaru.filter((i) => i.kategori_bayar === tabAktif);
-      setSelectedId(sisa[0]?.id || null);
+      if (errRpc) throw errRpc;
+
+      setDaftarPengajuan((prev) => {
+        const next = prev.map((item) =>
+          item.id === itemRefundAktif.id
+            ? {
+                ...item,
+                status: 'refunded',
+                refund_proof_path: updatedApp?.refund_proof_path || storagePath,
+                refunded_at: updatedApp?.refunded_at || new Date().toISOString(),
+              }
+            : item
+        );
+        const berikutnya = next.find((a) => a.status === 'awaiting_refund');
+        if (berikutnya) setSelectedRefundId(berikutnya.id);
+        return next;
+      });
+
+      setFileBuktiRefund(null);
       setPesan({
         jenis: 'sukses',
-        teks: `Pembayaran ${itemTerpilih.business_name} terverifikasi. Booth ${
-          itemTerpilih.booths?.code || ''
-        } kini berstatus Terisi.`,
+        teks: `Refund untuk ${itemRefundAktif.business_name} (Booth ${
+          itemRefundAktif.booths?.code || '-'
+        }) ditandai selesai.`,
       });
     } catch (err) {
       setPesan({
         jenis: 'error',
-        teks: err.message || 'Gagal memverifikasi pembayaran.',
+        teks: err.message || 'Gagal menyelesaikan refund.',
       });
     } finally {
-      setSedangProses(false);
+      setSedangProsesRefund(false);
     }
   }
 
-  async function handleMintaUnggahUlang(e) {
-    e.preventDefault();
-    if (!itemTerpilih || !bolehVerifikasi) return;
-    if (!alasanUlang.trim()) return;
+  // =========================================================================
+  // DATA & LOGIKA MODE PEMBAYARAN NORMAL
+  // =========================================================================
+  const daftarPembayaranNormal = useMemo(() => {
+    const list = daftarPengajuan.filter((a) =>
+      ['awaiting_payment', 'payment_review', 'confirmed'].includes(a.status)
+    );
+    if (filterTab === 'semua') return list;
+    return list.filter((a) => a.status === filterTab);
+  }, [daftarPengajuan, filterTab]);
 
-    setSedangProses(true);
-    setPesan(null);
+  const itemPayAktif = useMemo(() => {
+    return (
+      daftarPembayaranNormal.find((a) => a.id === selectedPayId) ||
+      daftarPembayaranNormal[0] ||
+      null
+    );
+  }, [daftarPembayaranNormal, selectedPayId]);
 
-    try {
-      const supabase = createClient();
-      const jam = Number(tenggatUlangJam) || 24;
-      const tenggatBaru = new Date(
-        Date.now() + jam * 60 * 60 * 1000
-      ).toISOString();
-
-      const { error: rpcErr } = await supabase.rpc('verify_payment', {
-        p_application_id: itemTerpilih.id,
-        p_action: 'request_reupload',
-        p_reason: alasanUlang.trim(),
-        p_reupload_hours: jam,
-      });
-
-      if (rpcErr) {
-        const { error: updErr } = await supabase
-          .from('applications')
-          .update({
-            status: 'approved',
-            payment_status: 'reupload_requested',
-            payment_rejection_reason: alasanUlang.trim(),
-            payment_deadline: tenggatBaru,
-            payment_proof_path: null,
-          })
-          .eq('id', itemTerpilih.id);
-
-        if (updErr) throw updErr;
-      }
-
-      const daftarBaru = daftar.map((item) =>
-        item.id === itemTerpilih.id
-          ? {
-              ...item,
-              status: 'approved',
-              payment_status: 'reupload_requested',
-              payment_rejection_reason: alasanUlang.trim(),
-              payment_deadline: tenggatBaru,
-              payment_proof_path: null,
-              kategori_bayar: 'waiting_proof',
-            }
-          : item
-      );
-
-      setDaftar(daftarBaru);
-      setAlasanUlang('');
-      const sisa = daftarBaru.filter((i) => i.kategori_bayar === tabAktif);
-      setSelectedId(sisa[0]?.id || null);
-      setPesan({
-        jenis: 'sukses',
-        teks: `Permintaan unggah ulang dikirim ke ${itemTerpilih.business_name}.`,
-      });
-    } catch (err) {
+  async function handleVerifikasiPembayaran(keputusan) {
+    if (!itemPayAktif || !bisaVerifikasi) return;
+    if (keputusan === 'reject' && !alasanTolak.trim()) {
       setPesan({
         jenis: 'error',
-        teks: err.message || 'Gagal meminta unggah ulang bukti.',
+        teks: 'Alasan penolakan bukti transfer wajib diisi.',
       });
-    } finally {
-      setSedangProses(false);
+      return;
     }
-  }
 
-  async function handleBatalkanReservasiOverdue(itemOverdue) {
-    if (!itemOverdue || !bolehVerifikasi) return;
-    setSedangProses(true);
+    setSedangProsesBayar(true);
     setPesan(null);
 
     try {
       const supabase = createClient();
-      const { error } = await supabase
-        .from('applications')
-        .update({
-          status: 'cancelled',
-          rejection_reason: 'Melewati tenggat waktu unggah bukti pembayaran.',
-        })
-        .eq('id', itemOverdue.id);
+      const rpcName =
+        keputusan === 'approve'
+          ? 'approve_payment'
+          : 'reject_payment';
+      const params =
+        keputusan === 'approve'
+          ? { p_application_id: itemPayAktif.id }
+          : {
+              p_application_id: itemPayAktif.id,
+              p_reason: alasanTolak.trim(),
+            };
 
+      const { error } = await supabase.rpc(rpcName, params);
       if (error) throw error;
 
-      if (itemOverdue.booth_id) {
-        await supabase
-          .from('booths')
-          .update({ status: 'available' })
-          .eq('id', itemOverdue.booth_id);
-      }
+      const statusBaru =
+        keputusan === 'approve' ? 'confirmed' : 'awaiting_payment';
 
-      setDaftar((prev) => prev.filter((p) => p.id !== itemOverdue.id));
-      setPesan({
-        jenis: 'sukses',
-        teks: `Reservasi ${itemOverdue.business_name} dibatalkan. Booth ${
-          itemOverdue.booths?.code || ''
-        } kembali Tersedia.`,
-      });
-    } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal membatalkan reservasi.',
-      });
-    } finally {
-      setSedangProses(false);
-    }
-  }
-
-  async function handleSelesaikanRefund(e) {
-    e.preventDefault();
-    const fileInput = e.target.elements?.buktiRefund;
-    const file = fileInput?.files?.[0];
-    if (!itemTerpilih || !file || !bolehVerifikasi) return;
-
-    setSedangProses(true);
-    setPesan(null);
-
-    try {
-      const supabase = createClient();
-      const ext = file.name.split('.').pop() || 'jpg';
-      const pathRefund = `${acara.id}/${itemTerpilih.id}-refund-${Date.now()}.${ext}`;
-
-      const { error: upErr } = await supabase.storage
-        .from(BUCKET.BUKTI_REFUND)
-        .upload(pathRefund, file, { upsert: true });
-
-      if (upErr) throw upErr;
-
-      const { error: updErr } = await supabase
-        .from('applications')
-        .update({
-          status: 'refunded',
-          payment_status: 'refunded',
-          refund_proof_path: pathRefund,
-          refunded_at: new Date().toISOString(),
-        })
-        .eq('id', itemTerpilih.id);
-
-      if (updErr) throw updErr;
-
-      setDaftar((prev) =>
+      setDaftarPengajuan((prev) =>
         prev.map((item) =>
-          item.id === itemTerpilih.id
-            ? { ...item, status: 'refunded', payment_status: 'refunded' }
-            : item
+          item.id === itemPayAktif.id ? { ...item, status: statusBaru } : item
         )
       );
+      setAlasanTolak('');
       setPesan({
         jenis: 'sukses',
-        teks: `Bukti refund untuk ${itemTerpilih.business_name} berhasil diunggah.`,
+        teks:
+          keputusan === 'approve'
+            ? `Pembayaran ${itemPayAktif.business_name} berhasil diverifikasi.`
+            : `Bukti transfer ${itemPayAktif.business_name} ditolak.`,
       });
-      router.replace(router.asPath);
     } catch (err) {
       setPesan({
         jenis: 'error',
-        teks: err.message || 'Gagal mengunggah bukti refund.',
+        teks: err.message || 'Gagal memproses verifikasi pembayaran.',
       });
     } finally {
-      setSedangProses(false);
+      setSedangProsesBayar(false);
     }
   }
 
-  const kodeBoothTerpilih =
-    itemTerpilih?.booths?.code || itemTerpilih?.booth_code || '-';
-  const pathBuktiTerpilih =
-    itemTerpilih?.payment_proof_path || itemTerpilih?.proof_path || '';
-  const namaFileBukti = pathBuktiTerpilih
-    ? String(pathBuktiTerpilih).split('/').pop()
-    : `bukti-${kodeBoothTerpilih}.jpg`;
+  // =========================================================================
+  // RENDER TAMPILAN K08: REFUND (JIKA ACARA DIBATALKAN)
+  // =========================================================================
+  if (isCancelled) {
+    return (
+      <KetuaLayout
+        acara={acara}
+        acaraSaya={acaraSaya}
+        member={member}
+        profil={profil}
+      >
+        <div
+          style={{
+            background:
+              'radial-gradient(25% 20% at 0% 105%, rgba(201, 169, 122, 0.05) 0%, rgba(201, 169, 122, 0.025) 40%, rgba(201, 169, 122, 0.006) 75%, rgba(201, 169, 122, 0) 100%), radial-gradient(30% 25% at 100% -5%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0.035) 40%, rgba(229, 213, 188, 0.0084) 75%, rgba(229, 213, 188, 0) 100%), #131312',
+          }}
+          className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
+        >
+          <div className="max-w-[1320px] mx-auto space-y-6">
+            {/* Banner Peringatan Acara Dibatalkan */}
+            <div className="rounded-2xl bg-[#271819] border border-[#472527] px-5 py-4 flex items-start gap-3.5">
+              <div className="mt-0.5 text-[#E88484] shrink-0">
+                <svg
+                  className="w-5 h-5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+              </div>
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold text-[#F5C2C2]">
+                  {acara.name} dibatalkan panitia pada{' '}
+                  {formatTanggalLengkap(acara.cancelled_at)}
+                </p>
+                <p className="text-xs text-[#C79B9B]">
+                  Pengajuan dan pembayaran baru dihentikan. Semua pembayaran
+                  terverifikasi dikembalikan penuh secara manual.
+                </p>
+              </div>
+            </div>
 
-  const kategoriTerpilih = itemTerpilih
-    ? itemTerpilih.kategori_bayar || kategorikanPembayaran(itemTerpilih)
-    : null;
+            {/* Header Refund */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
+                <span>
+                  {isKetua ? 'KETUA ACARA' : 'PANITIA'} · {acara.name}
+                </span>
+                <span className="w-7 h-[1px] bg-[#463F35]" />
+              </div>
+
+              <h1 className="text-3xl md:text-[34px] font-extrabold tracking-tight text-[#F7F4EF] leading-tight">
+                Refund
+              </h1>
+
+              <p className="text-xs text-[#8C857B]">
+                {ringkasanRefund.menunggu} menunggu refund ·{' '}
+                {ringkasanRefund.selesai} selesai · total{' '}
+                {formatRupiah(ringkasanRefund.totalNominal)}
+              </p>
+            </div>
+
+            {/* Notifikasi Feedback */}
+            {pesan && (
+              <div
+                className={`p-3.5 rounded-2xl text-xs border ${
+                  pesan.jenis === 'error'
+                    ? 'bg-[#2A1717] border-[#612828] text-[#F5B7B7]'
+                    : 'bg-[#16261E] border-[#264D39] text-[#A8E6C3]'
+                }`}
+              >
+                {pesan.teks}
+              </div>
+            )}
+
+            {/* Grid 2 Kolom: Tabel Refund (7 Kolom) & Panel Tandai Refund Selesai (5 Kolom) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* TABEL DAFTAR REFUND */}
+              <div className="lg:col-span-7 bg-[#181715] rounded-2xl border border-[#2A2825] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#262422] text-[11px] font-medium text-[#7D766D]">
+                        <th className="py-3.5 px-5">Usaha</th>
+                        <th className="py-3.5 px-3">Booth</th>
+                        <th className="py-3.5 px-3">Nominal</th>
+                        <th className="py-3.5 px-3">Rekening tujuan</th>
+                        <th className="py-3.5 px-5 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#23211F] text-xs">
+                      {daftarRefund.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={5}
+                            className="py-12 text-center text-[#7D766D]"
+                          >
+                            Tidak ada pembayaran terverifikasi yang perlu
+                            di-refund.
+                          </td>
+                        </tr>
+                      ) : (
+                        daftarRefund.map((item) => {
+                          const aktif = item.id === itemRefundAktif?.id;
+                          const adaRekening = Boolean(
+                            item.refund_bank &&
+                              item.refund_account_no &&
+                              item.refund_account_name
+                          );
+
+                          return (
+                            <tr
+                              key={item.id}
+                              onClick={() => {
+                                setSelectedRefundId(item.id);
+                                setFileBuktiRefund(null);
+                                setPesan(null);
+                              }}
+                              className={`cursor-pointer transition ${
+                                aktif
+                                  ? 'bg-[#221F1A]'
+                                  : 'hover:bg-[#1D1B19]'
+                              }`}
+                            >
+                              <td className="py-4 px-5 font-bold text-[#F5F2EC] whitespace-nowrap">
+                                {item.business_name}
+                              </td>
+                              <td className="py-4 px-3 text-[#9D968C] whitespace-nowrap">
+                                {item.booths?.code || '-'}
+                              </td>
+                              <td className="py-4 px-3 text-[#D6D0C7] whitespace-nowrap">
+                                {formatRupiah(item.booths?.price)}
+                              </td>
+                              <td className="py-4 px-3 whitespace-nowrap">
+                                {adaRekening ? (
+                                  <span className="text-[#B8B1A6]">
+                                    {item.refund_bank}{' '}
+                                    {maskNomorRekening(item.refund_account_no)}{' '}
+                                    ·{' '}
+                                    {singkatNamaPemilik(
+                                      item.refund_account_name
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span className="text-[#E07A8C] font-medium">
+                                    Belum diisi tenant
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-4 px-5 text-right whitespace-nowrap">
+                                {item.status === 'refunded' ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#17281F] border border-[#244433] text-[11px] font-medium text-[#7ED9A4]">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#7ED9A4]" />
+                                    Refund Selesai
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2B1B24] border border-[#4A293B] text-[11px] font-medium text-[#E084B3]">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#E084B3]" />
+                                    Menunggu Refund
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* PANEL KANAN: TANDAI REFUND SELESAI */}
+              <div className="lg:col-span-5 bg-[#181715] rounded-2xl border border-[#2A2825] p-6 space-y-5">
+                <h2 className="text-base font-bold text-[#F5F2EC]">
+                  Tandai refund selesai
+                </h2>
+
+                {!itemRefundAktif ? (
+                  <p className="text-xs text-[#7D766D] py-6 text-center">
+                    Pilih salah satu tenant di tabel sebelah kiri.
+                  </p>
+                ) : (
+                  <>
+                    {/* Kartu Detail Rekening Lengkap */}
+                    <div className="rounded-xl bg-[#1D1C1A] border border-[#292724] p-4 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#8C857B]">Usaha</span>
+                        <span className="font-bold text-[#F5F2EC]">
+                          {itemRefundAktif.business_name} ·{' '}
+                          {itemRefundAktif.booths?.code || '-'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#8C857B]">Nominal</span>
+                        <span className="font-bold text-[#F5F2EC]">
+                          {formatRupiah(itemRefundAktif.booths?.price)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#8C857B]">Ke rekening</span>
+                        <span className="font-bold text-[#F5F2EC]">
+                          {rekeningLengkap
+                            ? `${itemRefundAktif.refund_bank} ${itemRefundAktif.refund_account_no}`
+                            : 'Belum diisi tenant'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#8C857B]">Atas nama</span>
+                        <span className="font-bold text-[#F5F2EC]">
+                          {itemRefundAktif.refund_account_name || '-'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {itemRefundAktif.status === 'refunded' ? (
+                      <div className="rounded-xl bg-[#16261E] border border-[#264D39] p-4 text-xs text-[#A8E6C3] space-y-1">
+                        <p className="font-bold">Refund telah diselesaikan</p>
+                        <p className="text-[11px] text-[#84C7A3]">
+                          Diproses pada{' '}
+                          {formatTanggalJam(itemRefundAktif.refunded_at)}.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Area Upload Bukti Transfer Refund */}
+                        <label className="block rounded-xl bg-[#1F1C18] border border-dashed border-[#4D4438] hover:border-[#786956] p-6 text-center cursor-pointer transition space-y-1.5">
+                          <input
+                            type="file"
+                            accept="image/*,.pdf"
+                            disabled={!isKetua || sedangProsesRefund}
+                            onChange={(e) =>
+                              setFileBuktiRefund(e.target.files?.[0] || null)
+                            }
+                            className="hidden"
+                          />
+                          <div className="w-8 h-8 mx-auto rounded-lg flex items-center justify-center text-[#A89F91]">
+                            <svg
+                              className="w-5 h-5"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                            >
+                              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                              <polyline points="17 8 12 3 7 8" />
+                              <line x1="12" y1="3" x2="12" y2="15" />
+                            </svg>
+                          </div>
+                          <p className="text-xs font-bold text-[#EAE5DC]">
+                            {fileBuktiRefund
+                              ? fileBuktiRefund.name
+                              : 'Unggah bukti transfer refund'}
+                          </p>
+                          <p className="text-[11px] text-[#7D766D]">
+                            Disimpan privat, terlihat oleh tenant
+                          </p>
+                        </label>
+
+                        {/* Tombol Utama Tandai Refund Selesai */}
+                        {isKetua ? (
+                          <button
+                            type="button"
+                            disabled={
+                              sedangProsesRefund ||
+                              !rekeningLengkap ||
+                              !fileBuktiRefund
+                            }
+                            onClick={handleTandaiRefundSelesai}
+                            className="w-full py-3 px-4 rounded-xl bg-[#A3D9BE] text-[#13241B] text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
+                          >
+                            {sedangProsesRefund
+                              ? 'Menyimpan bukti refund...'
+                              : 'Tandai Refund Selesai'}
+                          </button>
+                        ) : (
+                          <p className="text-[11px] text-center text-[#8C857B]">
+                            Hanya Ketua acara yang dapat menandai refund
+                            selesai.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </KetuaLayout>
+    );
+  }
+
+  // =========================================================================
+  // RENDER TAMPILAN PEMBAYARAN NORMAL (ACARA AKTIF / SELESAI)
+  // =========================================================================
+  const totalMasuk = daftarPengajuan
+    .filter((a) => a.status === 'confirmed')
+    .reduce((acc, a) => acc + Number(a.booths?.price || 0), 0);
 
   return (
     <KetuaLayout
@@ -536,55 +697,45 @@ export default function PembayaranPage({
         className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
       >
         <div className="max-w-[1320px] mx-auto space-y-6">
-          {/* Header Halaman */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-3 text-[11px] font-semibold tracking-[0.12em] uppercase text-[#9D968C]">
-              <span>
-                {member?.role === 'ketua' ? 'KETUA ACARA' : 'PANITIA ACARA'} ·{' '}
-                {acara.name}
-              </span>
-              <span className="w-8 h-px bg-[#3A3733]" />
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
+                <span>
+                  {isKetua ? 'KETUA ACARA' : 'PANITIA'} · {acara.name}
+                </span>
+                <span className="w-7 h-[1px] bg-[#463F35]" />
+              </div>
+              <h1 className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
+                Pembayaran
+              </h1>
+              <p className="text-xs text-[#8C857B]">
+                Total terkonfirmasi: {formatRupiah(totalMasuk)}
+              </p>
             </div>
-            <h1 className="text-[32px] font-extrabold tracking-tight text-[#F7F4EF] leading-none">
-              Pembayaran
-            </h1>
-            <p className="text-xs text-[#8E877D] pt-1">
-              {namaPanitiaVerifikasi.length > 0
-                ? `Kamu dan panitia berizin verifikasi (${namaPanitiaVerifikasi.join(
-                    ', '
-                  )}) bisa memeriksa bukti.`
-                : 'Kamu dan panitia berizin verifikasi bisa memeriksa bukti pembayaran.'}
-            </p>
-          </div>
 
-          {/* 5 Tab Filter Garis Bawah */}
-          <div className="flex flex-wrap items-center gap-6 border-b border-[#262422] text-xs">
-            {[
-              { id: 'verifying', label: `Perlu verifikasi (${hitunganTab.verifying})` },
-              { id: 'waiting_proof', label: `Menunggu bukti (${hitunganTab.waiting_proof})` },
-              { id: 'overdue', label: `Lewat tenggat (${hitunganTab.overdue})` },
-              { id: 'verified', label: `Terverifikasi (${hitunganTab.verified})` },
-              { id: 'refund', label: `Refund (${hitunganTab.refund})` },
-            ].map((tab) => {
-              const aktif = tabAktif === tab.id;
-              return (
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: 'semua', label: 'Semua' },
+                { id: 'payment_review', label: 'Perlu Verifikasi' },
+                { id: 'awaiting_payment', label: 'Menunggu Bayar' },
+                { id: 'confirmed', label: 'Terkonfirmasi' },
+              ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => gantiTab(tab.id)}
-                  className={`pb-3 -mb-px font-semibold transition border-b-2 ${
-                    aktif
-                      ? 'border-[#E5D5BC] text-[#F7F4EF]'
-                      : 'border-transparent text-[#8C857B] hover:text-[#D6D0C7]'
+                  onClick={() => setFilterTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+                    filterTab === tab.id
+                      ? 'bg-[#E5D5BC] text-[#171614] border-[#E5D5BC]'
+                      : 'bg-[#181715] text-[#9D968C] border-[#2A2825] hover:text-[#F3EFEA]'
                   }`}
                 >
                   {tab.label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
 
-          {/* Notifikasi Feedback */}
           {pesan && (
             <div
               className={`p-3.5 rounded-2xl text-xs border ${
@@ -597,388 +748,138 @@ export default function PembayaranPage({
             </div>
           )}
 
-          {/* Grid Utama 2 Kolom (Daftar Kiri 5 Kolom + Detail Kanan 7 Kolom) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* KOLOM KIRI: Daftar Kartu Pembayaran */}
-            <div className="lg:col-span-5 space-y-3.5">
-              {daftarTersaring.length === 0 ? (
-                <div className="bg-[#191816] rounded-2xl border border-[#2B2927] p-8 text-center text-xs text-[#7D766D]">
-                  Belum ada data transaksi pada kategori ini.
-                </div>
-              ) : (
-                daftarTersaring.map((item) => {
-                  const terpilih = itemTerpilih?.id === item.id;
-                  const kodeBooth =
-                    item.booths?.code || item.booth_code || '-';
-                  const waktuUnggah = formatWaktuPendek(
-                    item.payment_uploaded_at || item.updated_at
-                  );
-                  const waktuTenggat = formatWaktuPendek(item.payment_deadline);
-
-                  const tepatWaktu =
-                    !item.payment_deadline ||
-                    new Date(item.payment_uploaded_at || item.updated_at) <=
-                      new Date(item.payment_deadline);
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setSelectedId(item.id)}
-                      className={`w-full text-left p-5 rounded-2xl border transition ${
-                        terpilih
-                          ? 'bg-[#1D1C19] border-[#E5D5BC]'
-                          : 'bg-[#181715] border-[#2A2825] hover:border-[#3E3B36]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="text-base font-bold text-[#F5F2EC]">
+            <div className="lg:col-span-7 bg-[#181715] rounded-2xl border border-[#2A2825] overflow-hidden">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#262422] text-[11px] font-medium text-[#7D766D]">
+                    <th className="py-3.5 px-5">Usaha</th>
+                    <th className="py-3.5 px-3">Booth</th>
+                    <th className="py-3.5 px-3">Nominal</th>
+                    <th className="py-3.5 px-5 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#23211F] text-xs">
+                  {daftarPembayaranNormal.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="py-12 text-center text-[#7D766D]"
+                      >
+                        Belum ada data pembayaran pada kategori ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    daftarPembayaranNormal.map((item) => {
+                      const aktif = item.id === itemPayAktif?.id;
+                      return (
+                        <tr
+                          key={item.id}
+                          onClick={() => setSelectedPayId(item.id)}
+                          className={`cursor-pointer transition ${
+                            aktif ? 'bg-[#221F1A]' : 'hover:bg-[#1D1B19]'
+                          }`}
+                        >
+                          <td className="py-4 px-5 font-bold text-[#F5F2EC]">
                             {item.business_name}
-                          </p>
-                          <p className="text-xs text-[#B8B1A6] mt-0.5">
-                            {kodeBooth} · Rp{formatRupiah(item.locked_price)}
-                          </p>
-                        </div>
-
-                        {kategoriTerpilih === 'verifying' && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#222634] border border-[#323A52] text-[#A9BCE8] text-[11px] font-semibold shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#6E92E8]" />
-                            Sedang Diverifikasi
-                          </span>
-                        )}
-                        {kategoriTerpilih === 'verified' && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#192D24] border border-[#294D3D] text-[#8CE0B5] text-[11px] font-semibold shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#52C48A]" />
-                            Terverifikasi
-                          </span>
-                        )}
-                        {kategoriTerpilih === 'waiting_proof' && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2A2418] border border-[#4A3E24] text-[#E5C98B] text-[11px] font-semibold shrink-0">
-                            Menunggu Bukti
-                          </span>
-                        )}
-                        {kategoriTerpilih === 'refund' && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#331B1C] border border-[#592B2D] text-[#F28B8B] text-[11px] font-semibold shrink-0">
-                            {String(item.status).toLowerCase() === 'refunded'
-                              ? 'Sudah Refund'
-                              : 'Menunggu Refund'}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 mt-3 text-[11px] text-[#8C857B]">
-                        <span
-                          className={
-                            tepatWaktu ? 'text-[#52C48A]' : 'text-[#E05252]'
-                          }
-                        >
-                          🕒
-                        </span>
-                        <span>
-                          {kategoriTerpilih === 'waiting_proof' ||
-                          kategoriTerpilih === 'overdue'
-                            ? `Tenggat unggah bukti: ${waktuTenggat}`
-                            : `Diunggah ${waktuUnggah}${
-                                item.payment_deadline
-                                  ? ` · tenggat ${waktuTenggat}`
-                                  : ''
-                              } · ${tepatWaktu ? 'tepat waktu' : 'terlambat'}`}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-
-              {/* Kartu Peringatan Merah untuk Reservasi Lewat Tenggat */}
-              {tabAktif === 'verifying' &&
-                daftarLewatTenggat.map((overdue) => {
-                  const kode =
-                    overdue.booths?.code || overdue.booth_code || '-';
-                  return (
-                    <div
-                      key={`overdue-${overdue.id}`}
-                      className="p-5 rounded-2xl bg-[#2B1718] border border-[#59292B] space-y-2.5"
-                    >
-                      <p className="text-xs font-bold text-[#F28B8B] flex items-center gap-2">
-                        <span>⚠</span>
-                        <span>
-                          {overdue.business_name} · {kode} lewat tenggat
-                        </span>
-                      </p>
-                      <p className="text-[11px] text-[#DF9E9E] leading-relaxed">
-                        Tidak ada bukti sejak tenggat{' '}
-                        {formatWaktuPendek(overdue.payment_deadline)}. Batalkan
-                        reservasi agar {kode} kembali Tersedia.
-                      </p>
-                      {bolehVerifikasi && (
-                        <button
-                          type="button"
-                          onClick={() => handleBatalkanReservasiOverdue(overdue)}
-                          disabled={sedangProses}
-                          className="pt-1 text-xs font-bold text-[#F5B0B0] hover:underline disabled:opacity-50"
-                        >
-                          Batalkan reservasi {kode}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                          </td>
+                          <td className="py-4 px-3 text-[#9D968C]">
+                            {item.booths?.code || '-'}
+                          </td>
+                          <td className="py-4 px-3 text-[#D6D0C7]">
+                            {formatRupiah(item.booths?.price)}
+                          </td>
+                          <td className="py-4 px-5 text-right">
+                            {item.status === 'confirmed' ? (
+                              <span className="px-2.5 py-1 rounded-full bg-[#17281F] border border-[#244433] text-[11px] text-[#7ED9A4]">
+                                Terkonfirmasi
+                              </span>
+                            ) : item.status === 'payment_review' ? (
+                              <span className="px-2.5 py-1 rounded-full bg-[#1B2234] border border-[#293552] text-[11px] text-[#7FA6F7]">
+                                Perlu Verifikasi
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-full bg-[#2C2316] border border-[#523F22] text-[11px] text-[#E8C587]">
+                                Menunggu Bayar
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
 
-            {/* KOLOM KANAN: Panel Detail Verifikasi */}
-            <div className="lg:col-span-7 bg-[#191816] rounded-2xl border border-[#2B2927] p-6">
-              {!itemTerpilih ? (
-                <div className="py-16 text-center text-xs text-[#7D766D]">
-                  Pilih salah satu item pembayaran di sebelah kiri untuk
-                  memeriksa detail transfer.
-                </div>
+            <div className="lg:col-span-5 bg-[#181715] rounded-2xl border border-[#2A2825] p-6 space-y-4">
+              <h2 className="text-base font-bold text-[#F5F2EC]">
+                Detail verifikasi
+              </h2>
+              {!itemPayAktif ? (
+                <p className="text-xs text-[#7D766D] py-6 text-center">
+                  Pilih transaksi di sebelah kiri untuk melihat detail.
+                </p>
               ) : (
-                <div className="space-y-5">
-                  {/* Judul Tenant & Booth */}
-                  <div>
-                    <h2 className="text-xl font-extrabold text-[#F7F4EF]">
-                      {itemTerpilih.business_name} · Booth {kodeBoothTerpilih}
-                    </h2>
-                    <p className="text-xs text-[#8C857B] mt-1">
-                      Tagihan Rp{formatRupiah(itemTerpilih.locked_price)}
-                      {itemTerpilih.reviewed_at
-                        ? ` · disetujui ${formatWaktuPendek(
-                            itemTerpilih.reviewed_at
-                          )}`
-                        : ''}
-                    </p>
-                  </div>
-
-                  {/* Bagian Bukti Transfer (Kiri: Kartu Struk, Kanan: Checklist Cocokkan) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 items-start">
-                    {/* Kartu Struk Transfer */}
-                    <div className="sm:col-span-6 rounded-2xl bg-[#131312] border border-[#282623] p-5 text-center space-y-3">
-                      {signedProofUrl ? (
-                        <a
-                          href={signedProofUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="block group"
-                        >
-                          <img
-                            src={signedProofUrl}
-                            alt={`Bukti bayar ${itemTerpilih.business_name}`}
-                            className="w-full max-h-44 object-cover rounded-xl border border-[#2E2C29] mb-3 group-hover:opacity-90 transition"
-                          />
-                        </a>
-                      ) : (
-                        <div className="w-10 h-10 mx-auto rounded-full bg-[#9FD9BC] text-[#14261D] flex items-center justify-center font-bold text-base">
-                          ✓
-                        </div>
-                      )}
-
-                      <div>
-                        <p className="text-xs text-[#9D968C]">
-                          {pathBuktiTerpilih
-                            ? 'Transfer berhasil'
-                            : 'Menunggu bukti transfer'}
-                        </p>
-                        <p className="text-2xl font-extrabold text-[#F7F4EF] mt-1">
-                          Rp{formatRupiah(itemTerpilih.locked_price)}
-                        </p>
-                      </div>
-
-                      <div className="text-[11px] text-[#8C857B] space-y-1 pt-1">
-                        <p>
-                          ke{' '}
-                          {acara.bank_account_name ||
-                            acara.account_holder ||
-                            `Panitia ${acara.name}`}
-                        </p>
-                        <p>
-                          {acara.bank_name || 'Bank'}{' '}
-                          {acara.bank_account_number ||
-                            acara.account_number ||
-                            '-'}
-                        </p>
-                        <p>
-                          {formatWaktuLengkapWIB(
-                            itemTerpilih.payment_uploaded_at ||
-                              itemTerpilih.updated_at
-                          )}
-                        </p>
-                        <p>
-                          Berita:{' '}
-                          {itemTerpilih.transfer_note ||
-                            `CB-${kodeBoothTerpilih}-${String(
-                              itemTerpilih.business_name
-                            )
-                              .replace(/\s+/g, '')
-                              .slice(0, 10)}`}
-                        </p>
-                      </div>
-
-                      <div className="pt-2 border-t border-[#22201E] text-[11px] text-[#7D766D]">
-                        {signedProofUrl ? (
-                          <a
-                            href={signedProofUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#E5D5BC] hover:underline"
-                          >
-                            {namaFileBukti} (buka penuh)
-                          </a>
-                        ) : (
-                          <span>{namaFileBukti}</span>
-                        )}
-                      </div>
+                <div className="space-y-4 text-xs">
+                  <div className="rounded-xl bg-[#1D1C1A] border border-[#292724] p-4 space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-[#8C857B]">Usaha</span>
+                      <span className="font-bold text-[#F5F2EC]">
+                        {itemPayAktif.business_name}
+                      </span>
                     </div>
-
-                    {/* Panel Checklist Cocokkan + Info */}
-                    <div className="sm:col-span-6 space-y-4">
-                      <p className="text-xs font-bold text-[#F5F2EC]">
-                        Cocokkan
-                      </p>
-
-                      <div className="space-y-3 text-xs text-[#E5E0D8]">
-                        <label className="flex items-center gap-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={cekNominal}
-                            onChange={(e) => setCekNominal(e.target.checked)}
-                            className="w-4 h-4 rounded accent-[#A3D9BE]"
-                          />
-                          <span>Nominal sama dengan tagihan</span>
-                        </label>
-
-                        <label className="flex items-center gap-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={cekRekening}
-                            onChange={(e) => setCekRekening(e.target.checked)}
-                            className="w-4 h-4 rounded accent-[#A3D9BE]"
-                          />
-                          <span>Rekening tujuan benar</span>
-                        </label>
-
-                        <label className="flex items-center gap-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={cekTenggat}
-                            onChange={(e) => setCekTenggat(e.target.checked)}
-                            className="w-4 h-4 rounded accent-[#A3D9BE]"
-                          />
-                          <span>Diunggah sebelum tenggat</span>
-                        </label>
-                      </div>
-
-                      <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#1C212E] border border-[#2C354A] text-[11px] text-[#A8B8DC] leading-relaxed">
-                        <span className="mt-0.5">✉</span>
-                        <span>
-                          Setelah diverifikasi, {kodeBoothTerpilih} menjadi
-                          Terisi dan surat PDF otomatis dikirim ke email tenant.
+                    <div className="flex justify-between">
+                      <span className="text-[#8C857B]">Booth</span>
+                      <span className="font-bold text-[#F5F2EC]">
+                        {itemPayAktif.booths?.code || '-'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8C857B]">Tagihan</span>
+                      <span className="font-bold text-[#F5F2EC]">
+                        {formatRupiah(itemPayAktif.booths?.price)}
+                      </span>
+                    </div>
+                    {itemPayAktif.payment_due_at && (
+                      <div className="flex justify-between">
+                        <span className="text-[#8C857B]">Batas bayar</span>
+                        <span className="text-[#D6D0C7]">
+                          {formatTanggalJam(itemPayAktif.payment_due_at)}
                         </span>
                       </div>
-                    </div>
+                    )}
                   </div>
 
-                  {/* Aksi Verifikasi & Minta Unggah Ulang (Tab Perlu Verifikasi) */}
-                  {kategoriTerpilih === 'verifying' && bolehVerifikasi && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleVerifikasiPembayaran}
-                        disabled={
-                          sedangProses ||
-                          !cekNominal ||
-                          !cekRekening ||
-                          !cekTenggat
-                        }
-                        className="w-full py-3.5 px-4 rounded-xl bg-[#A3D9BE] text-[#14261D] text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
-                      >
-                        {sedangProses
-                          ? 'Memverifikasi...'
-                          : 'Verifikasi pembayaran'}
-                      </button>
-
-                      {/* Form Ada Yang Tidak Cocok */}
-                      <form
-                        onSubmit={handleMintaUnggahUlang}
-                        className="pt-4 border-t border-[#262422] space-y-3"
-                      >
-                        <p className="text-xs font-bold text-[#F5F2EC]">
-                          Ada yang tidak cocok?
-                        </p>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                          <div className="sm:col-span-8">
-                            <label className="block text-[11px] font-medium text-[#9D968C] mb-1.5">
-                              Alasan
-                            </label>
-                            <input
-                              type="text"
-                              value={alasanUlang}
-                              onChange={(e) => setAlasanUlang(e.target.value)}
-                              placeholder="Contoh: nominal kurang Rp50.000"
-                              className="w-full px-3.5 py-2.5 rounded-xl bg-[#1C1B19] border border-[#2B2926] text-xs text-[#E8E3DA] placeholder-[#6B655D] focus:outline-none focus:border-[#E5D5BC]"
-                            />
-                          </div>
-
-                          <div className="sm:col-span-4">
-                            <label className="block text-[11px] font-medium text-[#9D968C] mb-1.5">
-                              Tenggat unggah ulang
-                            </label>
-                            <select
-                              value={tenggatUlangJam}
-                              onChange={(e) =>
-                                setTenggatUlangJam(e.target.value)
-                              }
-                              className="w-full px-3 py-2.5 rounded-xl bg-[#1C1B19] border border-[#2B2926] text-xs text-[#E8E3DA] focus:outline-none focus:border-[#E5D5BC]"
-                            >
-                              <option value="12">12 jam</option>
-                              <option value="24">1 × 24 jam</option>
-                              <option value="48">2 × 24 jam</option>
-                            </select>
-                          </div>
-                        </div>
-
+                  {itemPayAktif.status === 'payment_review' && bisaVerifikasi && (
+                    <div className="space-y-3">
+                      <textarea
+                        rows={2}
+                        value={alasanTolak}
+                        onChange={(e) => setAlasanTolak(e.target.value)}
+                        placeholder="Isi alasan jika menolak bukti transfer..."
+                        className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] p-3 text-xs text-[#F3EFEA] placeholder-[#6E6860] focus:outline-none"
+                      />
+                      <div className="grid grid-cols-2 gap-3">
                         <button
-                          type="submit"
-                          disabled={sedangProses || !alasanUlang.trim()}
-                          className="px-4 py-2.5 rounded-xl bg-[#24221F] border border-[#34312D] text-xs font-semibold text-[#D6D0C7] hover:text-[#F7F4EF] disabled:opacity-40 transition"
+                          type="button"
+                          disabled={sedangProsesBayar}
+                          onClick={() => handleVerifikasiPembayaran('reject')}
+                          className="py-2.5 px-4 rounded-xl bg-[#331D1E] border border-[#52292B] text-[#F5B7B7] font-semibold hover:bg-[#422425] disabled:opacity-50"
                         >
-                          Minta unggah ulang
+                          Tolak Bukti
                         </button>
-                      </form>
-                    </>
+                        <button
+                          type="button"
+                          disabled={sedangProsesBayar}
+                          onClick={() => handleVerifikasiPembayaran('approve')}
+                          className="py-2.5 px-4 rounded-xl bg-[#E5D5BC] text-[#171614] font-bold hover:opacity-90 disabled:opacity-50"
+                        >
+                          Verifikasi Sah
+                        </button>
+                      </div>
+                    </div>
                   )}
-
-                  {/* Form Unggah Bukti Refund (Tab Refund) */}
-                  {kategoriTerpilih === 'refund' &&
-                    String(itemTerpilih.status).toLowerCase() !== 'refunded' &&
-                    bolehVerifikasi && (
-                      <form
-                        onSubmit={handleSelesaikanRefund}
-                        className="pt-4 border-t border-[#262422] space-y-3"
-                      >
-                        <p className="text-xs font-bold text-[#F5F2EC]">
-                          Unggah bukti pengembalian dana (Refund)
-                        </p>
-                        <input
-                          type="file"
-                          name="buktiRefund"
-                          accept="image/*,.pdf"
-                          required
-                          className="block w-full text-xs text-[#B8B1A6] file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:bg-[#24221F] file:text-[#F3EFEA] file:font-semibold"
-                        />
-                        <button
-                          type="submit"
-                          disabled={sedangProses}
-                          className="px-4 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold disabled:opacity-40"
-                        >
-                          {sedangProses
-                            ? 'Mengunggah...'
-                            : 'Konfirmasi & Unggah Bukti Refund'}
-                        </button>
-                      </form>
-                    )}
                 </div>
               )}
             </div>
