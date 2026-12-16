@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
+import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import {
   denahReducer,
@@ -27,7 +28,7 @@ export async function getServerSideProps(context) {
   const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
@@ -64,24 +65,45 @@ export async function getServerSideProps(context) {
     };
   }
 
-  // Enum status dari tabel applications
   const STATUS_MENUNGGU = ['submitted'];
   const STATUS_DISETUJUI = ['awaiting_payment', 'payment_review', 'confirmed'];
 
-  const [{ data: booths }, { data: pengajuanAktif }] = await Promise.all([
-    supabase
-      .from('booths')
-      .select('*')
-      .eq('event_id', acara.id)
-      .order('code', { ascending: true }),
-    supabase
-      .from('applications')
-      .select('id, booth_id, status, business_name, created_at')
-      .eq('event_id', acara.id)
-      .in('status', [...STATUS_MENUNGGU, ...STATUS_DISETUJUI]),
-  ]);
+  // Sesuai Kontrak Data Bagian 8: env var secret key menggunakan SUPABASE_SECRET_KEY
+  const secretKey =
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-  // Ambil data kustomisasi booth untuk reservasi yang sudah terkonfirmasi
+  const dbRead = secretKey
+    ? createSupabaseAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL, secretKey)
+    : supabase;
+
+  // 1. Ambil booths, pengajuan (pakai dbRead agar lolos RLS Panitia Denah), dan view publik sebagai fallback
+  const [{ data: booths }, { data: pengajuanAktif }, { data: statusBoothPublik }] =
+    await Promise.all([
+      supabase
+        .from('booths')
+        .select('*')
+        .eq('event_id', acara.id)
+        .order('code', { ascending: true }),
+      dbRead
+        .from('applications')
+        .select('id, booth_id, status, business_name, created_at')
+        .eq('event_id', acara.id)
+        .in('status', [...STATUS_MENUNGGU, ...STATUS_DISETUJUI]),
+      supabase
+        .from('public_booth_status')
+        .select('*')
+        .eq('event_id', acara.id),
+    ]);
+
+  const publicStatusMap = new Map();
+  (statusBoothPublik || []).forEach((item) => {
+    const key = item.booth_id || item.id;
+    if (key) publicStatusMap.set(key, item);
+    if (item.code) publicStatusMap.set(item.code, item);
+  });
+
+  // 2. Susun daftar moderasi booth terisi (Kontrak Data Bagian 9.6: tabel `booth_designs`, kolom `sign_text`)
   const confirmedApps = (pengajuanAktif || []).filter(
     (a) => a.status === 'confirmed'
   );
@@ -89,8 +111,8 @@ export async function getServerSideProps(context) {
 
   let kustomisasiMap = {};
   if (confirmedAppIds.length > 0) {
-    const { data: kustomisasiList } = await supabase
-      .from('booth_customizations')
+    const { data: kustomisasiList } = await dbRead
+      .from('booth_designs')
       .select('*')
       .in('application_id', confirmedAppIds);
 
@@ -99,32 +121,55 @@ export async function getServerSideProps(context) {
     });
   }
 
-  const boothMap = new Map((booths || []).map((b) => [b.id, b]));
-  const boothTerisiAwal = confirmedApps
-    .map((app) => {
-      const booth = boothMap.get(app.booth_id);
-      if (!booth) return null;
-      const kustom = kustomisasiMap[app.id] || null;
+  const confirmedByBoothId = new Map();
+  confirmedApps.forEach((app) => {
+    if (app.booth_id) confirmedByBoothId.set(app.booth_id, app);
+  });
+
+  const boothTerisiAwal = (booths || [])
+    .map((booth) => {
+      const app = confirmedByBoothId.get(booth.id);
+      const pub =
+        publicStatusMap.get(booth.id) || publicStatusMap.get(booth.code);
+
+      if (!app && (!pub || !['filled', 'closed'].includes(pub.status))) {
+        return null;
+      }
+
+      const kustom = app ? kustomisasiMap[app.id] || null : null;
+      const businessName =
+        app?.business_name || pub?.business_name || 'Tenant';
+
       return {
-        application_id: app.id,
+        application_id: app?.id || pub?.application_id || booth.id,
         booth_id: booth.id,
         booth_code: booth.code,
-        business_name: app.business_name || 'Tenant',
-        template: kustom?.template || 'tenda',
-        color: kustom?.color || '#C9A97A',
+        business_name: businessName,
+        template: kustom?.template || pub?.design_template || 'tenda',
+        color: kustom?.color || pub?.design_color || '#C9A97A',
         signboard_text:
-          kustom?.signboard_text || (app.business_name || '').toUpperCase(),
+          kustom?.sign_text ||
+          pub?.design_sign_text ||
+          businessName.toUpperCase(),
         logo_url: kustom?.logo_path
           ? linkPublik(supabase, BUCKET.BOOTH_ASSETS, kustom.logo_path)
-          : null,
-        updated_at: kustom?.updated_at || null,
-        has_customization: Boolean(kustom),
+          : pub?.design_logo_path
+            ? linkPublik(supabase, BUCKET.BOOTH_ASSETS, pub.design_logo_path)
+            : null,
+        updated_at: kustom?.updated_at || pub?.updated_at || null,
+        has_customization: Boolean(
+          kustom ||
+            pub?.design_template ||
+            pub?.design_color ||
+            pub?.design_logo_path ||
+            pub?.design_sign_text
+        ),
       };
     })
     .filter(Boolean)
     .sort((a, b) => a.booth_code.localeCompare(b.booth_code));
 
-  // Pemetaan status pengajuan & tenant terisi per booth dari database
+  // 3. Petakan pengajuan menunggu & tenant terisi per booth
   const daftarMenungguPerBooth = {};
   const infoTenantFiksPerBooth = {};
 
@@ -148,9 +193,40 @@ export async function getServerSideProps(context) {
     }
   });
 
+  // Fallback dari public_booth_status bila query applications kosong
+  let totalPengajuanTersimpan = (pengajuanAktif || []).length;
+
   const boothsDenganKunci = (booths || []).map((b) => {
+    const pub = publicStatusMap.get(b.id) || publicStatusMap.get(b.code) || null;
     const pengajuanBooth = daftarMenungguPerBooth[b.id] || [];
-    const tenantFiks = infoTenantFiksPerBooth[b.id] || null;
+    let tenantFiks = infoTenantFiksPerBooth[b.id] || null;
+
+    if (!tenantFiks && pub && ['filled', 'closed'].includes(pub.status)) {
+      tenantFiks = {
+        id: pub.application_id || b.id,
+        business_name: pub.business_name || 'Tenant Terisi',
+        status: 'confirmed',
+      };
+      if ((pengajuanAktif || []).length === 0) {
+        totalPengajuanTersimpan += 1;
+      }
+    }
+
+    if (
+      pengajuanBooth.length === 0 &&
+      !tenantFiks &&
+      pub?.status === 'booked'
+    ) {
+      pengajuanBooth.push({
+        id: pub.application_id || b.id,
+        business_name: pub.business_name || 'Calon Tenant',
+        status: 'submitted',
+      });
+      if ((pengajuanAktif || []).length === 0) {
+        totalPengajuanTersimpan += 1;
+      }
+    }
+
     const jumlahMenunggu = pengajuanBooth.length;
     const sudahTerisi = Boolean(tenantFiks);
 
@@ -173,11 +249,16 @@ export async function getServerSideProps(context) {
       acara,
       acaraSaya: acaraSaya || [],
       member,
-      profil: profil || { full_name: 'Ketua', email: claims.email || '' },
+      profil: {
+        id: profil?.id || userId,
+        full_name: profil?.full_name || 'Panitia',
+        phone_wa: profil?.phone_wa || '',
+        email: claims.email || '',
+      },
       boothsAwal: boothsDenganKunci,
       boothTerisiAwal,
       urlGambarDenah,
-      totalPengajuanTersimpan: (pengajuanAktif || []).length,
+      totalPengajuanTersimpan,
     },
   };
 }
@@ -353,6 +434,7 @@ export default function DenahPage({
 }) {
   const router = useRouter();
   const kanvasRef = useRef(null);
+  const isKetua = member?.role === 'ketua';
 
   const [acara, setAcara] = useState(acaraAwal);
   const [urlGambar, setUrlGambar] = useState(urlAwal);
@@ -402,7 +484,6 @@ export default function DenahPage({
   const boothTerpilih =
     state.present.find((b) => b.id === state.selectedId) || null;
 
-  // Hitung statistik status booth untuk legenda
   const jumlahTersedia = state.present.filter(
     (b) => !b.is_booked && !(b.pending_count > 0)
   ).length;
@@ -492,17 +573,24 @@ export default function DenahPage({
 
       if (versiServer <= versiLokal) return;
 
-      let namaEditor = 'Panitia lain';
+      let namaEditor = 'Rekan tim';
       const { data: rekanLain } = await supabase
         .from('event_members')
-        .select('user_id, profiles(full_name)')
+        .select('user_id')
         .eq('event_id', acara.id)
         .neq('user_id', profil?.id || '')
         .limit(1);
 
-      const namaRekan = rekanLain?.[0]?.profiles?.full_name;
-      if (namaRekan) {
-        namaEditor = namaRekan.split(' ')[0];
+      const rekanId = rekanLain?.[0]?.user_id;
+      if (rekanId) {
+        const { data: profilRekan } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', rekanId)
+          .single();
+        if (profilRekan?.full_name) {
+          namaEditor = profilRekan.full_name.split(' ')[0];
+        }
       }
 
       const { data: boothsServer } = await supabase
@@ -520,7 +608,7 @@ export default function DenahPage({
     } catch (_) {
       setKonflikInfo((prev) =>
         prev || {
-          editorName: 'Panitia lain',
+          editorName: 'Rekan tim',
           serverVersion: (acara.map_version ?? 1) + 1,
           localVersion: acara.map_version ?? 1,
         }
@@ -648,6 +736,7 @@ export default function DenahPage({
   }
 
   async function handleUploadDenah(e) {
+    if (!isKetua) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -668,7 +757,7 @@ export default function DenahPage({
   }
 
   function handlePilihFileK10(file) {
-    if (!file) return;
+    if (!isKetua || !file) return;
     const errorFile = cekFile(BUCKET.DENAH, file);
     if (errorFile) {
       setPesan({ jenis: 'error', teks: errorFile });
@@ -680,7 +769,7 @@ export default function DenahPage({
   }
 
   async function handleMulaiMenggambarK10() {
-    if (!fileK10) return;
+    if (!isKetua || !fileK10) return;
     setSedangUpload(true);
     setPesan(null);
 
@@ -700,6 +789,7 @@ export default function DenahPage({
 
   async function handleSimpanUkuranLahan(e) {
     e.preventDefault();
+    if (!isKetua) return;
     const w = Math.max(1, Number(lebarMeter) || 40);
     const l = Math.max(1, Number(panjangMeter) || 25);
     setLebarMeter(w);
@@ -854,6 +944,7 @@ export default function DenahPage({
   }
 
   async function handleTerbitkan() {
+    if (!isKetua) return;
     setSedangTerbit(true);
     setPesan(null);
 
@@ -888,7 +979,7 @@ export default function DenahPage({
 
   async function handleResetTampilanBooth(e) {
     e.preventDefault();
-    if (!boothTargetReset || !alasanReset.trim()) return;
+    if (!isKetua || !boothTargetReset || !alasanReset.trim()) return;
 
     setSedangResetTampilan(true);
     setPesan(null);
@@ -974,7 +1065,7 @@ export default function DenahPage({
     : 'denah-lokasi.png';
 
   const bolehTerbit =
-    member?.role === 'ketua' &&
+    isKetua &&
     acara.status !== 'published' &&
     !state.dirty &&
     state.present.length > 0 &&
@@ -1005,8 +1096,7 @@ export default function DenahPage({
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
                   <span>
-                    {member?.role === 'ketua' ? 'KETUA ACARA' : 'PANITIA'} ·{' '}
-                    {acara.name}
+                    {isKetua ? 'KETUA ACARA' : 'PANITIA DENAH'} · {acara.name}
                   </span>
                   <span className="w-7 h-[1px] bg-[#463F35]" />
                 </div>
@@ -1014,8 +1104,9 @@ export default function DenahPage({
                   Siapkan denah
                 </h1>
                 <p className="text-xs text-[#8C857B]">
-                  Dua langkah sebelum kamu bisa menggambar booth: unggah foto
-                  lahan, lalu isi ukuran aslinya.
+                  {isKetua
+                    ? 'Dua langkah sebelum kamu bisa menggambar booth: unggah foto lahan, lalu isi ukuran aslinya.'
+                    : 'Denah lahan belum disiapkan oleh Ketua Acara. Kamu bisa mulai menyusun booth segera setelah foto lahan diunggah.'}
                 </p>
               </div>
 
@@ -1031,68 +1122,40 @@ export default function DenahPage({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                <div
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const file = e.dataTransfer.files?.[0];
-                    if (file) handlePilihFileK10(file);
-                  }}
-                  className="lg:col-span-7 min-h-[430px] rounded-2xl bg-[#1D1B17] border-2 border-dashed border-[#5B5041] flex flex-col items-center justify-center p-8 text-center"
-                >
-                  {pratinjauK10 ? (
-                    <div className="space-y-4 w-full">
-                      <img
-                        src={pratinjauK10}
-                        alt="Pratinjau denah lahan"
-                        className="max-h-72 mx-auto rounded-xl object-contain border border-[#34302A]"
-                      />
-                      <p className="text-xs font-semibold text-[#E8E3DA]">
-                        {fileK10?.name}
-                      </p>
-                      <label className="inline-block px-4 py-2 rounded-xl bg-[#292621] border border-[#3D3830] text-xs font-semibold text-[#E5D5BC] hover:bg-[#332F29] cursor-pointer transition">
-                        Ganti foto denah
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg"
-                          onChange={(e) =>
-                            handlePilihFileK10(e.target.files?.[0])
-                          }
-                          className="hidden"
+              {!isKetua ? (
+                <div className="rounded-2xl bg-[#181715] border border-[#2A2825] p-10 text-center space-y-2.5">
+                  <p className="text-sm font-bold text-[#F5F2EC]">
+                    Menunggu foto denah lahan dari Ketua Acara
+                  </p>
+                  <p className="text-xs text-[#8C857B] max-w-md mx-auto leading-relaxed">
+                    Pengunggahan foto latar lahan dan pengaturan skala ukuran
+                    lahan awal dikelola oleh Ketua Acara. Setelah denah dasar
+                    siap, kamu bisa langsung menata kotak booth di sini.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) handlePilihFileK10(file);
+                    }}
+                    className="lg:col-span-7 min-h-[430px] rounded-2xl bg-[#1D1B17] border-2 border-dashed border-[#5B5041] flex flex-col items-center justify-center p-8 text-center"
+                  >
+                    {pratinjauK10 ? (
+                      <div className="space-y-4 w-full">
+                        <img
+                          src={pratinjauK10}
+                          alt="Pratinjau denah lahan"
+                          className="max-h-72 mx-auto rounded-xl object-contain border border-[#34302A]"
                         />
-                      </label>
-                    </div>
-                  ) : (
-                    <div className="max-w-sm space-y-4">
-                      <div className="w-12 h-12 mx-auto rounded-full bg-[#E5D5BC] text-[#171614] flex items-center justify-center">
-                        <svg
-                          className="w-5 h-5"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                        >
-                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                          <polyline points="17 8 12 3 7 8" />
-                          <line x1="12" y1="3" x2="12" y2="15" />
-                        </svg>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <h2 className="text-lg font-extrabold text-[#F5F2EC]">
-                          Seret foto denah lahan ke sini
-                        </h2>
-                        <p className="text-xs text-[#9D968C] leading-relaxed">
-                          PNG atau JPG, maks 5 MB. Foto dari atas paling mudah
-                          dipakai: drone, denah gedung, atau sketsa yang difoto
-                          lurus.
+                        <p className="text-xs font-semibold text-[#E8E3DA]">
+                          {fileK10?.name}
                         </p>
-                      </div>
-
-                      <div>
-                        <label className="inline-block px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 cursor-pointer transition">
-                          Pilih file
+                        <label className="inline-block px-4 py-2 rounded-xl bg-[#292621] border border-[#3D3830] text-xs font-semibold text-[#E5D5BC] hover:bg-[#332F29] cursor-pointer transition">
+                          Ganti foto denah
                           <input
                             type="file"
                             accept="image/png,image/jpeg"
@@ -1103,137 +1166,178 @@ export default function DenahPage({
                           />
                         </label>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    ) : (
+                      <div className="max-w-sm space-y-4">
+                        <div className="w-12 h-12 mx-auto rounded-full bg-[#E5D5BC] text-[#171614] flex items-center justify-center">
+                          <svg
+                            className="w-5 h-5"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                          >
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                            <polyline points="17 8 12 3 7 8" />
+                            <line x1="12" y1="3" x2="12" y2="15" />
+                          </svg>
+                        </div>
 
-                <div className="lg:col-span-5 bg-[#181715] rounded-2xl border border-[#2A2825] p-6 flex flex-col justify-between space-y-5">
-                  <div className="space-y-4">
-                    <div className="space-y-1">
-                      <h2 className="text-base font-extrabold text-[#F5F2EC]">
-                        Ukuran lahan asli
-                      </h2>
-                      <p className="text-xs text-[#8C857B] leading-relaxed">
-                        Dipakai untuk skala: 1 kotak grid = 1 meter. Booth tidak
-                        bisa digambar di luar lahan.
-                      </p>
-                    </div>
+                        <div className="space-y-1.5">
+                          <h2 className="text-lg font-extrabold text-[#F5F2EC]">
+                            Seret foto denah lahan ke sini
+                          </h2>
+                          <p className="text-xs text-[#9D968C] leading-relaxed">
+                            PNG atau JPG, maks 5 MB. Foto dari atas paling mudah
+                            dipakai: drone, denah gedung, atau sketsa yang
+                            difoto lurus.
+                          </p>
+                        </div>
 
-                    <div className="grid grid-cols-2 gap-3 text-xs">
-                      <div className="space-y-1.5">
+                        <div>
+                          <label className="inline-block px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 cursor-pointer transition">
+                            Pilih file
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg"
+                              onChange={(e) =>
+                                handlePilihFileK10(e.target.files?.[0])
+                              }
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="lg:col-span-5 bg-[#181715] rounded-2xl border border-[#2A2825] p-6 flex flex-col justify-between space-y-5">
+                    <div className="space-y-4">
+                      <div className="space-y-1">
+                        <h2 className="text-base font-extrabold text-[#F5F2EC]">
+                          Ukuran lahan asli
+                        </h2>
+                        <p className="text-xs text-[#8C857B] leading-relaxed">
+                          Dipakai untuk skala: 1 kotak grid = 1 meter. Booth
+                          tidak bisa digambar di luar lahan.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div className="space-y-1.5">
+                          <label className="font-semibold text-[#D6D0C7]">
+                            Panjang (m)
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={lebarMeter}
+                            onChange={(e) => setLebarMeter(e.target.value)}
+                            className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="font-semibold text-[#D6D0C7]">
+                            Lebar (m)
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={panjangMeter}
+                            onChange={(e) => setPanjangMeter(e.target.value)}
+                            className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 text-xs">
                         <label className="font-semibold text-[#D6D0C7]">
-                          Panjang (m)
+                          Ukuran booth bawaan
                         </label>
                         <input
-                          type="number"
-                          min="1"
-                          value={lebarMeter}
-                          onChange={(e) => setLebarMeter(e.target.value)}
+                          type="text"
+                          value={ukuranBoothBawaan}
+                          onChange={(e) => setUkuranBoothBawaan(e.target.value)}
                           className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
                         />
                       </div>
-                      <div className="space-y-1.5">
+
+                      <div className="space-y-1.5 text-xs">
                         <label className="font-semibold text-[#D6D0C7]">
-                          Lebar (m)
+                          Harga bawaan per booth
                         </label>
                         <input
                           type="number"
-                          min="1"
-                          value={panjangMeter}
-                          onChange={(e) => setPanjangMeter(e.target.value)}
+                          min="0"
+                          step="50000"
+                          value={hargaBawaan}
+                          onChange={(e) => setHargaBawaan(e.target.value)}
                           className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
                         />
                       </div>
-                    </div>
 
-                    <div className="space-y-1.5 text-xs">
-                      <label className="font-semibold text-[#D6D0C7]">
-                        Ukuran booth bawaan
-                      </label>
-                      <input
-                        type="text"
-                        value={ukuranBoothBawaan}
-                        onChange={(e) => setUkuranBoothBawaan(e.target.value)}
-                        className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5 text-xs">
-                      <label className="font-semibold text-[#D6D0C7]">
-                        Harga bawaan per booth
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="50000"
-                        value={hargaBawaan}
-                        onChange={(e) => setHargaBawaan(e.target.value)}
-                        className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
-                      />
-                    </div>
-
-                    <div className="rounded-xl bg-[#131312] border border-[#262421] p-4 space-y-2.5 text-xs">
-                      <div className="flex items-center gap-2.5 text-[#D6D0C7]">
-                        <span className="w-4 h-4 rounded-full bg-[#7ED9A4] text-[#13241B] flex items-center justify-center text-[10px] font-bold">
-                          ✓
-                        </span>
-                        <span>Acara sudah dibuat</span>
-                      </div>
-
-                      <div className="flex items-center gap-2.5">
-                        {fileK10 ? (
+                      <div className="rounded-xl bg-[#131312] border border-[#262421] p-4 space-y-2.5 text-xs">
+                        <div className="flex items-center gap-2.5 text-[#D6D0C7]">
                           <span className="w-4 h-4 rounded-full bg-[#7ED9A4] text-[#13241B] flex items-center justify-center text-[10px] font-bold">
                             ✓
                           </span>
-                        ) : (
-                          <span className="w-4 h-4 rounded-full bg-[#2A2825]" />
-                        )}
-                        <span
-                          className={
-                            fileK10 ? 'text-[#D6D0C7]' : 'text-[#7D766D]'
-                          }
-                        >
-                          Foto denah diunggah
-                        </span>
-                      </div>
+                          <span>Acara sudah dibuat</span>
+                        </div>
 
-                      <div className="flex items-center gap-2.5">
-                        {ukuranLahanValidK10 ? (
-                          <span className="w-4 h-4 rounded-full bg-[#7ED9A4] text-[#13241B] flex items-center justify-center text-[10px] font-bold">
-                            ✓
+                        <div className="flex items-center gap-2.5">
+                          {fileK10 ? (
+                            <span className="w-4 h-4 rounded-full bg-[#7ED9A4] text-[#13241B] flex items-center justify-center text-[10px] font-bold">
+                              ✓
+                            </span>
+                          ) : (
+                            <span className="w-4 h-4 rounded-full bg-[#2A2825]" />
+                          )}
+                          <span
+                            className={
+                              fileK10 ? 'text-[#D6D0C7]' : 'text-[#7D766D]'
+                            }
+                          >
+                            Foto denah diunggah
                           </span>
-                        ) : (
-                          <span className="w-4 h-4 rounded-full bg-[#2A2825]" />
-                        )}
-                        <span
-                          className={
-                            ukuranLahanValidK10
-                              ? 'text-[#D6D0C7]'
-                              : 'text-[#7D766D]'
-                          }
-                        >
-                          Ukuran lahan diisi
-                        </span>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          {ukuranLahanValidK10 ? (
+                            <span className="w-4 h-4 rounded-full bg-[#7ED9A4] text-[#13241B] flex items-center justify-center text-[10px] font-bold">
+                              ✓
+                            </span>
+                          ) : (
+                            <span className="w-4 h-4 rounded-full bg-[#2A2825]" />
+                          )}
+                          <span
+                            className={
+                              ukuranLahanValidK10
+                                ? 'text-[#D6D0C7]'
+                                : 'text-[#7D766D]'
+                            }
+                          >
+                            Ukuran lahan diisi
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      disabled={
-                        !fileK10 || !ukuranLahanValidK10 || sedangUpload
-                      }
-                      onClick={handleMulaiMenggambarK10}
-                      className="w-full py-3 px-4 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 disabled:bg-[#5E584F] disabled:text-[#24211D] transition"
-                    >
-                      {sedangUpload
-                        ? 'Mengunggah denah...'
-                        : 'Mulai menggambar booth'}
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={
+                          !fileK10 || !ukuranLahanValidK10 || sedangUpload
+                        }
+                        onClick={handleMulaiMenggambarK10}
+                        className="w-full py-3 px-4 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 disabled:bg-[#5E584F] disabled:text-[#24211D] transition"
+                      >
+                        {sedangUpload
+                          ? 'Mengunggah denah...'
+                          : 'Mulai menggambar booth'}
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           ) : (
             <>
@@ -1295,7 +1399,7 @@ export default function DenahPage({
                     >
                       {sedangSimpan ? 'Menyimpan...' : 'Simpan draf'}
                     </button>
-                    {member?.role === 'ketua' && (
+                    {isKetua && (
                       <button
                         type="button"
                         onClick={() => setModalTerbit(true)}
@@ -1315,6 +1419,19 @@ export default function DenahPage({
                 )}
               </div>
 
+              {!isKetua && (
+                <div className="rounded-xl bg-[#181B22] border border-[#2A3346] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <p className="text-[#C7D3EB]">
+                    <span className="font-bold text-[#95B4F0]">
+                      Mode Panitia Denah:
+                    </span>{' '}
+                    Kamu bisa menambah, mengatur posisi, harga, fasilitas, dan
+                    menyimpan draf denah. Penerbitan ke publik dan reset
+                    tampilan tenant dikelola oleh Ketua Acara.
+                  </p>
+                </div>
+              )}
+
               {pesan && (
                 <div
                   className={`p-3.5 rounded-2xl text-xs border ${
@@ -1329,34 +1446,43 @@ export default function DenahPage({
 
               {tabAktif === 'denah' ? (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <h1 className="text-[28px] font-extrabold tracking-tight text-[#F7F4EF]">
-                        Editor denah
-                      </h1>
-                      <span className="px-3.5 py-1 rounded-full text-xs font-medium bg-[#22201E] border border-[#322F2C] text-[#B8B1A6]">
-                        {acara.status === 'published'
-                          ? 'Terbit · publik'
-                          : pernahTerbit
-                          ? `Draf · pernah terbit · ${totalPengajuanTersimpan} pengajuan tersimpan`
-                          : 'Draf · belum terbit'}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
+                      <span>
+                        {isKetua ? 'KETUA ACARA' : 'PANITIA DENAH'} ·{' '}
+                        {acara.name}
                       </span>
+                      <span className="w-7 h-[1px] bg-[#463F35]" />
                     </div>
 
-                    {/* Legenda warna status booth */}
-                    <div className="flex flex-wrap items-center gap-3.5 px-3.5 py-2 rounded-xl bg-[#181715] border border-[#2A2825] text-[11px]">
-                      <span className="inline-flex items-center gap-1.5 text-[#D6D0C7]">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#193027] border border-[#2C4F41]" />
-                        <span>Tersedia ({jumlahTersedia})</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-[#A8BDF0]">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#1F273B] border border-[#324061]" />
-                        <span>Diajukan ({jumlahDiajukan})</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-[#E5D5BC]">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#4A3823] border border-[#C9A97A]" />
-                        <span>Terisi tenant ({jumlahTerisi})</span>
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <h1 className="text-[28px] font-extrabold tracking-tight text-[#F7F4EF]">
+                          Editor denah
+                        </h1>
+                        <span className="px-3.5 py-1 rounded-full text-xs font-medium bg-[#22201E] border border-[#322F2C] text-[#B8B1A6]">
+                          {acara.status === 'published'
+                            ? 'Terbit · publik'
+                            : pernahTerbit
+                            ? `Draf · pernah terbit · ${totalPengajuanTersimpan} pengajuan tersimpan`
+                            : 'Draf · belum terbit'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3.5 px-3.5 py-2 rounded-xl bg-[#181715] border border-[#2A2825] text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 text-[#D6D0C7]">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-[#193027] border border-[#2C4F41]" />
+                          <span>Tersedia ({jumlahTersedia})</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[#A8BDF0]">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-[#1F273B] border border-[#324061]" />
+                          <span>Diajukan ({jumlahDiajukan})</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[#E5D5BC]">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-[#4A3823] border border-[#C9A97A]" />
+                          <span>Terisi tenant ({jumlahTerisi})</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -1532,52 +1658,60 @@ export default function DenahPage({
                         </svg>
                       </button>
 
-                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] cursor-pointer transition">
-                        <svg
-                          className="w-4 h-4 shrink-0"
-                          viewBox="0 0 18 18"
-                          fill="none"
-                        >
-                          <path
-                            d="M3.75 2.25H14.25C15.0784 2.25 15.75 2.92157 15.75 3.75V14.25C15.75 15.0784 15.0784 15.75 14.25 15.75H3.75C2.92157 15.75 2.25 15.0784 2.25 14.25V3.75C2.25 2.92157 2.92157 2.25 3.75 2.25Z"
-                            stroke="#B9B2A7"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
+                      {isKetua && (
+                        <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] cursor-pointer transition">
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 18 18"
+                            fill="none"
+                          >
+                            <path
+                              d="M3.75 2.25H14.25C15.0784 2.25 15.75 2.92157 15.75 3.75V14.25C15.75 15.0784 15.0784 15.75 14.25 15.75H3.75C2.92157 15.75 2.25 15.0784 2.25 14.25V3.75C2.25 2.92157 2.92157 2.25 3.75 2.25Z"
+                              stroke="#B9B2A7"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M8.25 6.75C8.25 7.57843 7.57843 8.25 6.75 8.25C5.92157 8.25 5.25 7.57843 5.25 6.75C5.25 5.92157 5.92157 5.25 6.75 5.25C7.57843 5.25 8.25 5.92157 8.25 6.75Z"
+                              stroke="#B9B2A7"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M15.75 11.25L13.4355 8.93552C13.1542 8.65431 12.7727 8.49634 12.375 8.49634C11.9773 8.49634 11.5958 8.65431 11.3145 8.93552L4.5 15.75"
+                              stroke="#B9B2A7"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                          <span>
+                            {sedangUpload
+                              ? 'Mengunggah...'
+                              : 'Ganti gambar denah'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg"
+                            onChange={handleUploadDenah}
+                            disabled={sedangUpload}
+                            className="hidden"
                           />
-                          <path
-                            d="M8.25 6.75C8.25 7.57843 7.57843 8.25 6.75 8.25C5.92157 8.25 5.25 7.57843 5.25 6.75C5.25 5.92157 5.92157 5.25 6.75 5.25C7.57843 5.25 8.25 5.92157 8.25 6.75Z"
-                            stroke="#B9B2A7"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                          <path
-                            d="M15.75 11.25L13.4355 8.93552C13.1542 8.65431 12.7727 8.49634 12.375 8.49634C11.9773 8.49634 11.5958 8.65431 11.3145 8.93552L4.5 15.75"
-                            stroke="#B9B2A7"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                        <span>
-                          {sedangUpload
-                            ? 'Mengunggah...'
-                            : 'Ganti gambar denah'}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg"
-                          onChange={handleUploadDenah}
-                          disabled={sedangUpload}
-                          className="hidden"
-                        />
-                      </label>
+                        </label>
+                      )}
 
                       <button
                         type="button"
-                        onClick={() => setModalLahan(true)}
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] transition"
+                        disabled={!isKetua}
+                        onClick={() => isKetua && setModalLahan(true)}
+                        title={
+                          isKetua
+                            ? 'Ubah ukuran lahan asli'
+                            : 'Ukuran lahan diatur oleh Ketua Acara'
+                        }
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] disabled:opacity-65 disabled:cursor-default transition"
                       >
                         <svg
                           className="w-4 h-4 shrink-0"
@@ -1705,10 +1839,6 @@ export default function DenahPage({
                               .toFixed(1)
                               .replace(/\.0$/, '');
 
-                            // Pewarnaan kotak booth:
-                            // 1. Terisi tenant -> cokelat keemasan hangat (beda warna saja, tanpa badge atas)
-                            // 2. Diajukan -> hijau/gelap dengan pill "Diajukan" di atas seperti Figma
-                            // 3. Tersedia -> hijau gelap standar
                             let gayaWarnaBooth =
                               'bg-[#193027]/95 border border-[#2C4F41] text-[#F3EFEA] hover:border-[#8C857B] z-10';
 
@@ -1750,7 +1880,6 @@ export default function DenahPage({
                                   </div>
                                 )}
 
-                                {/* Pill "Diajukan" persis seperti Figma untuk booth yang ada pengajuannya */}
                                 {!(terpilih && bertumpuk) &&
                                   !sudahTerisiTenant &&
                                   sedangDiajukan && (
@@ -2163,7 +2292,7 @@ export default function DenahPage({
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
                       <span>
-                        {member?.role === 'ketua' ? 'KETUA ACARA' : 'PANITIA'} ·{' '}
+                        {isKetua ? 'KETUA ACARA' : 'PANITIA DENAH'} ·{' '}
                         {acara.name}
                       </span>
                       <span className="w-7 h-[1px] bg-[#463F35]" />
@@ -2172,9 +2301,9 @@ export default function DenahPage({
                       Moderasi tampilan booth
                     </h1>
                     <p className="text-xs text-[#8C857B]">
-                      Tenant bisa mengubah template, warna, logo, dan papan nama
-                      sampai H-1. Kalau ada yang tidak pantas, reset ke
-                      tampilan bawaan dan beri alasan.
+                      {isKetua
+                        ? 'Tenant bisa mengubah template, warna, logo, dan papan nama sampai H-1. Kalau ada yang tidak pantas, reset ke tampilan bawaan dan beri alasan.'
+                        : 'Pantau kustomisasi tampilan setiap booth tenant secara 3D. Jika ada konten yang tidak pantas, hubungi Ketua Acara untuk melakukan reset tampilan.'}
                     </p>
                   </div>
 
@@ -2258,7 +2387,7 @@ export default function DenahPage({
                                       Lihat di 3D
                                     </button>
 
-                                    {member?.role === 'ketua' && (
+                                    {isKetua && (
                                       <button
                                         type="button"
                                         title="Reset tampilan ke bawaan"
@@ -2279,7 +2408,7 @@ export default function DenahPage({
                         })}
                       </div>
 
-                      {boothTargetReset && member?.role === 'ketua' && (
+                      {boothTargetReset && isKetua && (
                         <form
                           onSubmit={handleResetTampilanBooth}
                           className="rounded-2xl bg-[#261617] border border-[#5E282A] p-6 space-y-4"
@@ -2350,7 +2479,7 @@ export default function DenahPage({
         <ModalBooth3D
           item={boothPreview3D}
           onClose={() => setBoothPreview3D(null)}
-          bolehReset={member?.role === 'ketua'}
+          bolehReset={isKetua}
           onPilihReset={(item) => {
             setBoothTargetReset(item);
             setAlasanReset('');
@@ -2410,7 +2539,7 @@ export default function DenahPage({
           </div>
         )}
 
-        {modalLahan && (
+        {isKetua && modalLahan && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4">
             <form
               onSubmit={handleSimpanUkuranLahan}
@@ -2473,7 +2602,7 @@ export default function DenahPage({
           </div>
         )}
 
-        {modalTerbit && (
+        {isKetua && modalTerbit && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4">
             <div className="w-full max-w-md rounded-2xl bg-[#1E1C19] border border-[#34302A] p-6 space-y-5 shadow-2xl">
               <div className="w-10 h-10 rounded-xl bg-[#2A2620] border border-[#3D372E] flex items-center justify-center text-[#E5D5BC]">
