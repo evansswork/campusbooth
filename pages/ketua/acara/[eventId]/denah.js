@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import {
   denahReducer,
@@ -9,6 +10,11 @@ import {
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET, PATH, linkPublik, cekFile } from '@/lib/storage';
+
+const ModalBooth3D = dynamic(
+  () => import('../../../../components/ketua/ModalBooth3D'),
+  { ssr: false }
+);
 
 export async function getServerSideProps(context) {
   const auth = await requireUser(context);
@@ -58,7 +64,7 @@ export async function getServerSideProps(context) {
     };
   }
 
-  // Sesuai enum public.application_status pada Migrasi 5
+  // Enum status dari tabel applications
   const STATUS_MENUNGGU = ['submitted'];
   const STATUS_DISETUJUI = ['awaiting_payment', 'payment_review', 'confirmed'];
 
@@ -70,32 +76,90 @@ export async function getServerSideProps(context) {
       .order('code', { ascending: true }),
     supabase
       .from('applications')
-      .select('id, booth_id, status')
+      .select('id, booth_id, status, business_name, created_at')
       .eq('event_id', acara.id)
       .in('status', [...STATUS_MENUNGGU, ...STATUS_DISETUJUI]),
   ]);
 
-  const hitunganMenungguPerBooth = {};
-  const boothSudahDisetujui = new Set();
+  // Ambil data kustomisasi booth untuk reservasi yang sudah terkonfirmasi
+  const confirmedApps = (pengajuanAktif || []).filter(
+    (a) => a.status === 'confirmed'
+  );
+  const confirmedAppIds = confirmedApps.map((a) => a.id);
+
+  let kustomisasiMap = {};
+  if (confirmedAppIds.length > 0) {
+    const { data: kustomisasiList } = await supabase
+      .from('booth_customizations')
+      .select('*')
+      .in('application_id', confirmedAppIds);
+
+    (kustomisasiList || []).forEach((k) => {
+      kustomisasiMap[k.application_id] = k;
+    });
+  }
+
+  const boothMap = new Map((booths || []).map((b) => [b.id, b]));
+  const boothTerisiAwal = confirmedApps
+    .map((app) => {
+      const booth = boothMap.get(app.booth_id);
+      if (!booth) return null;
+      const kustom = kustomisasiMap[app.id] || null;
+      return {
+        application_id: app.id,
+        booth_id: booth.id,
+        booth_code: booth.code,
+        business_name: app.business_name || 'Tenant',
+        template: kustom?.template || 'tenda',
+        color: kustom?.color || '#C9A97A',
+        signboard_text:
+          kustom?.signboard_text || (app.business_name || '').toUpperCase(),
+        logo_url: kustom?.logo_path
+          ? linkPublik(supabase, BUCKET.BOOTH_ASSETS, kustom.logo_path)
+          : null,
+        updated_at: kustom?.updated_at || null,
+        has_customization: Boolean(kustom),
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.booth_code.localeCompare(b.booth_code));
+
+  // Pemetaan status pengajuan & tenant terisi per booth dari database
+  const daftarMenungguPerBooth = {};
+  const infoTenantFiksPerBooth = {};
 
   (pengajuanAktif || []).forEach((a) => {
     if (!a.booth_id) return;
     if (STATUS_MENUNGGU.includes(a.status)) {
-      hitunganMenungguPerBooth[a.booth_id] =
-        (hitunganMenungguPerBooth[a.booth_id] || 0) + 1;
+      if (!daftarMenungguPerBooth[a.booth_id]) {
+        daftarMenungguPerBooth[a.booth_id] = [];
+      }
+      daftarMenungguPerBooth[a.booth_id].push({
+        id: a.id,
+        business_name: a.business_name || 'Calon Tenant',
+        status: a.status,
+      });
     } else if (STATUS_DISETUJUI.includes(a.status)) {
-      boothSudahDisetujui.add(a.booth_id);
+      infoTenantFiksPerBooth[a.booth_id] = {
+        id: a.id,
+        business_name: a.business_name || 'Tenant Terisi',
+        status: a.status,
+      };
     }
   });
 
   const boothsDenganKunci = (booths || []).map((b) => {
-    const jumlahMenunggu = hitunganMenungguPerBooth[b.id] || 0;
-    const sudahTerisi = boothSudahDisetujui.has(b.id);
+    const pengajuanBooth = daftarMenungguPerBooth[b.id] || [];
+    const tenantFiks = infoTenantFiksPerBooth[b.id] || null;
+    const jumlahMenunggu = pengajuanBooth.length;
+    const sudahTerisi = Boolean(tenantFiks);
 
     return {
       ...b,
       pending_count: jumlahMenunggu,
+      pending_apps: pengajuanBooth,
       is_booked: sudahTerisi,
+      tenant_info: tenantFiks,
       locked: jumlahMenunggu > 0 || sudahTerisi,
     };
   });
@@ -111,6 +175,7 @@ export async function getServerSideProps(context) {
       member,
       profil: profil || { full_name: 'Ketua', email: claims.email || '' },
       boothsAwal: boothsDenganKunci,
+      boothTerisiAwal,
       urlGambarDenah,
       totalPengajuanTersimpan: (pengajuanAktif || []).length,
     },
@@ -135,12 +200,154 @@ function formatRentangPendek(startStr, endStr) {
   return `${tglS} – ${tglE}`;
 }
 
+function formatWaktuRelatif(dateStr) {
+  if (!dateStr) return 'Belum diubah';
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return 'Belum diubah';
+
+  const selisihDetik = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (selisihDetik < 60) return 'Diubah baru saja';
+  const selisihMenit = Math.floor(selisihDetik / 60);
+  if (selisihMenit < 60) return `Diubah ${selisihMenit} mnt lalu`;
+  const selisihJam = Math.floor(selisihMenit / 60);
+  if (selisihJam < 24) return `Diubah ${selisihJam} jam lalu`;
+  const selisihHari = Math.floor(selisihJam / 24);
+  if (selisihHari === 1) return 'Diubah kemarin';
+  return `Diubah ${selisihHari} hari lalu`;
+}
+
+function PratinjauBoothIsometrik({
+  template = 'tenda',
+  warna = '#C9A97A',
+  logoUrl,
+  kodeBooth,
+}) {
+  const isAtapDatar = template === 'meja' || template === 'gerobak';
+
+  return (
+    <div className="relative w-full h-40 rounded-xl bg-[#1F1E1B] border border-[#2C2A26] flex items-center justify-center overflow-hidden">
+      {kodeBooth && (
+        <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-[#141312] border border-[#36322C] text-[10px] font-extrabold text-[#F3EFEA]">
+          {kodeBooth}
+        </span>
+      )}
+
+      <svg
+        className="w-28 h-28 drop-shadow-[0_10px_14px_rgba(0,0,0,0.45)]"
+        viewBox="0 0 140 140"
+        fill="none"
+      >
+        <polygon
+          points="70,118 112,99 70,80 28,99"
+          fill="#000000"
+          fillOpacity="0.35"
+        />
+        <polygon
+          points="34,54 70,38 70,78 34,94"
+          fill="#BDB5A8"
+          stroke="#2C2926"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <polygon
+          points="106,54 70,38 70,78 106,94"
+          fill="#CFC7BA"
+          stroke="#2C2926"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <polygon
+          points="34,54 70,70 70,110 34,94"
+          fill="#E5DFD5"
+          stroke="#2C2926"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+        <polygon
+          points="106,54 70,70 70,110 106,94"
+          fill="#D8D0C3"
+          stroke="#2C2926"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+
+        {isAtapDatar ? (
+          <g>
+            <polygon
+              points="70,36 108,53 70,70 32,53"
+              fill={warna}
+              stroke="#2C2926"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="70,36 70,70 32,53"
+              fill="#FFFFFF"
+              fillOpacity="0.1"
+            />
+          </g>
+        ) : (
+          <g>
+            <polygon
+              points="70,22 32,53 70,38"
+              fill={warna}
+              stroke="#2C2926"
+              strokeWidth="1.4"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="70,22 108,53 70,38"
+              fill={warna}
+              stroke="#2C2926"
+              strokeWidth="1.4"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="70,22 32,53 70,70"
+              fill={warna}
+              stroke="#2C2926"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="70,22 32,53 70,70"
+              fill="#FFFFFF"
+              fillOpacity="0.16"
+            />
+            <polygon
+              points="70,22 108,53 70,70"
+              fill={warna}
+              stroke="#2C2926"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="70,22 108,53 70,70"
+              fill="#000000"
+              fillOpacity="0.14"
+            />
+          </g>
+        )}
+      </svg>
+
+      {logoUrl && (
+        <img
+          src={logoUrl}
+          alt="Logo tenant"
+          className="absolute bottom-2.5 right-2.5 w-7 h-7 rounded-md object-cover bg-[#181715] border border-[#34312C]"
+        />
+      )}
+    </div>
+  );
+}
+
 export default function DenahPage({
   acara: acaraAwal,
   acaraSaya,
   member,
   profil,
   boothsAwal,
+  boothTerisiAwal = [],
   urlGambarDenah: urlAwal,
   totalPengajuanTersimpan = 0,
 }) {
@@ -155,7 +362,16 @@ export default function DenahPage({
     buatStateAwalDenah
   );
 
-  // State K10 (Langkah awal: Siapkan denah)
+  const [tabAktif, setTabAktif] = useState('denah');
+
+  // State K15 (Moderasi tampilan booth & Modal 3D)
+  const [daftarModerasi, setDaftarModerasi] = useState(boothTerisiAwal);
+  const [boothPreview3D, setBoothPreview3D] = useState(null);
+  const [boothTargetReset, setBoothTargetReset] = useState(null);
+  const [alasanReset, setAlasanReset] = useState('');
+  const [sedangResetTampilan, setSedangResetTampilan] = useState(false);
+
+  // State K10
   const [lebarMeter, setLebarMeter] = useState(acaraAwal.area_width_m || 40);
   const [panjangMeter, setPanjangMeter] = useState(
     acaraAwal.area_length_m || 25
@@ -176,7 +392,7 @@ export default function DenahPage({
   const [sedangTambahFasilitas, setSedangTambahFasilitas] = useState(false);
   const [fasilitasBaru, setFasilitasBaru] = useState('');
 
-  // State K18: Konflik versi denah antar panitia
+  // State K18
   const [konflikInfo, setKonflikInfo] = useState(null);
   const [modalPerubahan, setModalPerubahan] = useState(false);
   const [boothsTerbaruServer, setBoothsTerbaruServer] = useState([]);
@@ -186,7 +402,15 @@ export default function DenahPage({
   const boothTerpilih =
     state.present.find((b) => b.id === state.selectedId) || null;
 
-  // Sesuai kolom Migrasi 5: status = 'published' atau first_published_at terisi
+  // Hitung statistik status booth untuk legenda
+  const jumlahTersedia = state.present.filter(
+    (b) => !b.is_booked && !(b.pending_count > 0)
+  ).length;
+  const jumlahDiajukan = state.present.filter(
+    (b) => !b.is_booked && (b.pending_count || 0) > 0
+  ).length;
+  const jumlahTerisi = state.present.filter((b) => b.is_booked).length;
+
   const pernahTerbit = Boolean(
     acara.status === 'published' ||
       acara.first_published_at ||
@@ -239,6 +463,7 @@ export default function DenahPage({
 
   useEffect(() => {
     function handleKeyDown(e) {
+      if (tabAktif !== 'denah') return;
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -251,7 +476,7 @@ export default function DenahPage({
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [tabAktif]);
 
   async function periksaVersiTerbaruServer(versiServerHint = null) {
     try {
@@ -661,6 +886,54 @@ export default function DenahPage({
     }
   }
 
+  async function handleResetTampilanBooth(e) {
+    e.preventDefault();
+    if (!boothTargetReset || !alasanReset.trim()) return;
+
+    setSedangResetTampilan(true);
+    setPesan(null);
+
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc('reset_booth_customization', {
+        p_application_id: boothTargetReset.application_id,
+        p_reason: alasanReset.trim(),
+      });
+
+      if (error) throw error;
+
+      setDaftarModerasi((prev) =>
+        prev.map((item) =>
+          item.application_id === boothTargetReset.application_id
+            ? {
+                ...item,
+                template: 'tenda',
+                color: '#C9A97A',
+                signboard_text: item.business_name.toUpperCase(),
+                logo_url: null,
+                updated_at: null,
+                has_customization: false,
+              }
+            : item
+        )
+      );
+
+      setPesan({
+        jenis: 'sukses',
+        teks: `Tampilan booth ${boothTargetReset.booth_code} · ${boothTargetReset.business_name} berhasil di-reset ke bawaan.`,
+      });
+      setBoothTargetReset(null);
+      setAlasanReset('');
+    } catch (err) {
+      setPesan({
+        jenis: 'error',
+        teks: err.message || 'Gagal me-reset tampilan booth.',
+      });
+    } finally {
+      setSedangResetTampilan(false);
+    }
+  }
+
   function tambahFasilitas() {
     if (!boothTerpilih || boothTerpilih.locked || !fasilitasBaru.trim()) return;
     const daftarBaru = [
@@ -727,9 +1000,6 @@ export default function DenahPage({
         className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
       >
         <div className="max-w-[1320px] mx-auto space-y-5">
-          {/* =============================================================== */}
-          {/* KONDISI 1: K10 — EDITOR DENAH, LANGKAH AWAL (BELUM ADA GAMBAR)  */}
-          {/* =============================================================== */}
           {!urlGambar ? (
             <div className="space-y-6">
               <div className="space-y-1.5">
@@ -859,7 +1129,6 @@ export default function DenahPage({
                           min="1"
                           value={lebarMeter}
                           onChange={(e) => setLebarMeter(e.target.value)}
-                          placeholder="Masukkan panjang"
                           className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
                         />
                       </div>
@@ -872,7 +1141,6 @@ export default function DenahPage({
                           min="1"
                           value={panjangMeter}
                           onChange={(e) => setPanjangMeter(e.target.value)}
-                          placeholder="Masukkan lebar"
                           className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
                         />
                       </div>
@@ -886,7 +1154,6 @@ export default function DenahPage({
                         type="text"
                         value={ukuranBoothBawaan}
                         onChange={(e) => setUkuranBoothBawaan(e.target.value)}
-                        placeholder="Masukkan ukuran booth bawaan"
                         className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
                       />
                     </div>
@@ -901,7 +1168,6 @@ export default function DenahPage({
                         step="50000"
                         value={hargaBawaan}
                         onChange={(e) => setHargaBawaan(e.target.value)}
-                        placeholder="Masukkan harga bawaan per booth"
                         className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
                       />
                     </div>
@@ -965,352 +1231,88 @@ export default function DenahPage({
                         ? 'Mengunggah denah...'
                         : 'Mulai menggambar booth'}
                     </button>
-                    {!fileK10 && (
-                      <p className="text-[11px] text-[#7D766D]">
-                        Aktif setelah foto denah diunggah.
-                      </p>
-                    )}
                   </div>
                 </div>
               </div>
             </div>
           ) : (
-            /* ============================================================= */
-            /* KONDISI 2: KANVAS EDITOR DENAH UTAMA (K11, K18, K19)          */
-            /* ============================================================= */
             <>
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="text-[28px] font-extrabold tracking-tight text-[#F7F4EF]">
-                    Editor denah
-                  </h1>
-                  <span className="px-3.5 py-1 rounded-full text-xs font-medium bg-[#22201E] border border-[#322F2C] text-[#B8B1A6]">
-                    {acara.status === 'published'
-                      ? 'Terbit · publik'
-                      : pernahTerbit
-                      ? `Draf · pernah terbit · ${totalPengajuanTersimpan} pengajuan tersimpan`
-                      : 'Draf · belum terbit'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#262421] pb-4">
+                <div className="inline-flex items-center gap-1.5 p-1 rounded-2xl bg-[#181715] border border-[#2A2825]">
                   <button
                     type="button"
-                    onClick={handleSimpanDraf}
-                    disabled={
-                      sedangSimpan ||
-                      validasi.adaError ||
-                      totalMasalah > 0 ||
-                      Boolean(konflikInfo)
-                    }
-                    className="px-4 py-2.5 rounded-xl bg-[#242220] border border-[#34312E] text-[#F3EFEA] text-xs font-semibold hover:bg-[#2E2B28] disabled:opacity-40 transition"
+                    onClick={() => {
+                      setTabAktif('denah');
+                      setPesan(null);
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
+                      tabAktif === 'denah'
+                        ? 'bg-[#2B2721] text-[#F7F4EF] border border-[#463F35]'
+                        : 'text-[#8C857B] hover:text-[#D6D0C7]'
+                    }`}
                   >
-                    {sedangSimpan ? 'Menyimpan...' : 'Simpan draf'}
+                    Denah 2D
                   </button>
-                  {member?.role === 'ketua' && (
-                    <button
-                      type="button"
-                      onClick={() => setModalTerbit(true)}
-                      disabled={!bolehTerbit}
-                      className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition ${
-                        bolehTerbit
-                          ? 'bg-[#E5D5BC] text-[#171715] hover:opacity-90'
-                          : 'bg-[#5A544B] text-[#1D1C1A] cursor-not-allowed'
-                      }`}
-                    >
-                      {acara.status === 'published'
-                        ? 'Sudah terbit'
-                        : 'Terbitkan denah'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {konflikInfo && (
-                <div className="rounded-2xl bg-[#25171F] border border-[#5B3147] px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3.5">
-                    <div className="mt-0.5 text-[#E88EA8] shrink-0">
-                      <svg
-                        className="w-5 h-5"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTabAktif('moderasi');
+                      setPesan(null);
+                    }}
+                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition ${
+                      tabAktif === 'moderasi'
+                        ? 'bg-[#2B2721] text-[#F7F4EF] border border-[#463F35]'
+                        : 'text-[#8C857B] hover:text-[#D6D0C7]'
+                    }`}
+                  >
+                    <span>Moderasi tampilan</span>
+                    {daftarModerasi.length > 0 && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          tabAktif === 'moderasi'
+                            ? 'bg-[#E5D5BC] text-[#171614]'
+                            : 'bg-[#252320] text-[#B8B1A6]'
+                        }`}
                       >
-                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                        <line x1="12" y1="9" x2="12" y2="13" />
-                        <line x1="12" y1="17" x2="12.01" y2="17" />
-                      </svg>
-                    </div>
-                    <div className="space-y-1">
-                      <p className="text-sm font-bold text-[#F5A8BE]">
-                        {konflikInfo.editorName} baru menyimpan versi baru denah
-                        (versi {konflikInfo.serverVersion})
-                      </p>
-                      <p className="text-xs text-[#D6B0BD] leading-relaxed">
-                        Kamu masih mengedit versi {konflikInfo.localVersion}.
-                        Muat versi terbaru dulu supaya perubahanmu tidak
-                        menimpa milik {konflikInfo.editorName}. Perubahanmu yang
-                        belum disimpan bisa diterapkan ulang setelahnya.
-                      </p>
-                    </div>
-                  </div>
+                        {daftarModerasi.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
 
-                  <div className="flex items-center gap-3 shrink-0 self-start lg:self-center">
+                {tabAktif === 'denah' && (
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setModalPerubahan(true)}
-                      className="px-3.5 py-2 text-xs font-bold text-[#F3EFEA] hover:underline"
+                      onClick={handleSimpanDraf}
+                      disabled={
+                        sedangSimpan ||
+                        validasi.adaError ||
+                        totalMasalah > 0 ||
+                        Boolean(konflikInfo)
+                      }
+                      className="px-4 py-2.5 rounded-xl bg-[#242220] border border-[#34312E] text-[#F3EFEA] text-xs font-semibold hover:bg-[#2E2B28] disabled:opacity-40 transition"
                     >
-                      Lihat perubahan
+                      {sedangSimpan ? 'Menyimpan...' : 'Simpan draf'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={sedangMuatUlang}
-                      onClick={handleMuatVersiTerbaru}
-                      className="px-4 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 disabled:opacity-50 transition"
-                    >
-                      {sedangMuatUlang ? 'Memuat...' : 'Muat versi terbaru'}
-                    </button>
+                    {member?.role === 'ketua' && (
+                      <button
+                        type="button"
+                        onClick={() => setModalTerbit(true)}
+                        disabled={!bolehTerbit}
+                        className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition ${
+                          bolehTerbit
+                            ? 'bg-[#E5D5BC] text-[#171715] hover:opacity-90'
+                            : 'bg-[#5A544B] text-[#1D1C1A] cursor-not-allowed'
+                        }`}
+                      >
+                        {acara.status === 'published'
+                          ? 'Sudah terbit'
+                          : 'Terbitkan denah'}
+                      </button>
+                    )}
                   </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => dispatch({ type: 'PILIH_BOOTH', id: null })}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#27231E] border border-[#C9A97A] text-[#F3EFEA] text-xs font-medium hover:bg-[#302B25] transition"
-                  >
-                    <svg
-                      className="w-4 h-4 shrink-0"
-                      viewBox="0 0 18 18"
-                      fill="none"
-                    >
-                      <path
-                        d="M3 2.25H6.75C7.16421 2.25 7.5 2.58579 7.5 3V6.75C7.5 7.16421 7.16421 7.5 6.75 7.5H3C2.58579 7.5 2.25 7.16421 2.25 6.75V3C2.25 2.58579 2.58579 2.25 3 2.25Z"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M11.25 2.25H15C15.4142 2.25 15.75 2.58579 15.75 3V6.75C15.75 7.16421 15.4142 7.5 15 7.5H11.25C10.8358 7.5 10.5 7.16421 10.5 6.75V3C10.5 2.58579 10.8358 2.25 11.25 2.25Z"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M11.25 10.5H15C15.4142 10.5 15.75 10.8358 15.75 11.25V15C15.75 15.4142 15.4142 15.75 15 15.75H11.25C10.8358 15.75 10.5 15.4142 10.5 15V11.25C10.5 10.8358 10.8358 10.5 11.25 10.5Z"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M3 10.5H6.75C7.16421 10.5 7.5 10.8358 7.5 11.25V15C7.5 15.4142 7.16421 15.75 6.75 15.75H3C2.58579 15.75 2.25 15.4142 2.25 15V11.25C2.25 10.8358 2.58579 10.5 3 10.5Z"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>Pilih</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => dispatch({ type: 'TAMBAH_BOOTH' })}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] transition"
-                  >
-                    <span className="text-sm leading-none">+</span>
-                    <span>Tambah booth</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      boothTerpilih &&
-                      !boothTerpilih.locked &&
-                      dispatch({ type: 'HAPUS_BOOTH', id: boothTerpilih.id })
-                    }
-                    disabled={!boothTerpilih || boothTerpilih.locked}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] disabled:opacity-40 transition"
-                  >
-                    <span>×</span>
-                    <span>Hapus</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => dispatch({ type: 'UNDO' })}
-                    disabled={state.past.length === 0}
-                    title="Urungkan (Ctrl+Z)"
-                    className="p-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] hover:border-[#4A4640] disabled:opacity-35 transition"
-                  >
-                    <svg
-                      className="w-4 h-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path
-                        d="M9 14L4 9l5-5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => dispatch({ type: 'REDO' })}
-                    disabled={state.future.length === 0}
-                    title="Ulangi (Ctrl+Shift+Z)"
-                    className="p-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] hover:border-[#4A4640] disabled:opacity-35 transition"
-                  >
-                    <svg
-                      className="w-4 h-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path
-                        d="M15 14l5-5-5-5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </button>
-
-                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] cursor-pointer transition">
-                    <svg
-                      className="w-4 h-4 shrink-0"
-                      viewBox="0 0 18 18"
-                      fill="none"
-                    >
-                      <path
-                        d="M3.75 2.25H14.25C15.0784 2.25 15.75 2.92157 15.75 3.75V14.25C15.75 15.0784 15.0784 15.75 14.25 15.75H3.75C2.92157 15.75 2.25 15.0784 2.25 14.25V3.75C2.25 2.92157 2.92157 2.25 3.75 2.25Z"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M8.25 6.75C8.25 7.57843 7.57843 8.25 6.75 8.25C5.92157 8.25 5.25 7.57843 5.25 6.75C5.25 5.92157 5.92157 5.25 6.75 5.25C7.57843 5.25 8.25 5.92157 8.25 6.75Z"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M15.75 11.25L13.4355 8.93552C13.1542 8.65431 12.7727 8.49634 12.375 8.49634C11.9773 8.49634 11.5958 8.65431 11.3145 8.93552L4.5 15.75"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>
-                      {sedangUpload ? 'Mengunggah...' : 'Ganti gambar denah'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg"
-                      onChange={handleUploadDenah}
-                      disabled={sedangUpload}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => setModalLahan(true)}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] transition"
-                  >
-                    <svg
-                      className="w-4 h-4 shrink-0"
-                      viewBox="0 0 18 18"
-                      fill="none"
-                    >
-                      <path
-                        d="M10.5795 4.1647C10.7877 4.26874 11.0173 4.3229 11.25 4.3229C11.4827 4.3229 11.7123 4.26874 11.9205 4.1647L14.6648 2.7922C14.7792 2.73502 14.9063 2.70806 15.0341 2.71388C15.1619 2.7197 15.2861 2.7581 15.3948 2.82545C15.5036 2.89279 15.5933 2.98684 15.6555 3.09864C15.7177 3.21044 15.7502 3.33628 15.75 3.4642V13.0372C15.7499 13.1764 15.7111 13.3129 15.6378 13.4313C15.5646 13.5498 15.4598 13.6455 15.3353 13.7077L11.9205 15.4155C11.7123 15.5195 11.4827 15.5736 11.25 15.5736C11.0173 15.5736 10.7877 15.5195 10.5795 15.4155L7.4205 13.836C7.2123 13.7319 6.98275 13.6778 6.75 13.6778C6.51726 13.6778 6.2877 13.7319 6.0795 13.836L3.33525 15.2085C3.22077 15.2657 3.09354 15.2926 2.96569 15.2868C2.83784 15.2809 2.71362 15.2424 2.60484 15.175C2.49606 15.1076 2.40635 15.0134 2.34424 14.9015C2.28213 14.7896 2.24969 14.6637 2.25 14.5357V4.96345C2.25008 4.8242 2.28891 4.68773 2.36217 4.56931C2.43542 4.45088 2.54019 4.35519 2.66475 4.29295L6.0795 2.5852C6.2877 2.48116 6.51726 2.427 6.75 2.427C6.98275 2.427 7.2123 2.48116 7.4205 2.5852L10.5795 4.1647Z"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M11.25 4.323V15.573"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M6.75 2.427V13.677"
-                        stroke="#B9B2A7"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>
-                      Lahan {lebarLahanAktif} × {panjangLahanAktif} m
-                    </span>
-                  </button>
-                </div>
-
-                <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-xs text-[#E6E1D8]">
-                  <button
-                    type="button"
-                    onClick={() => setZoom((z) => Math.max(70, z - 10))}
-                    className="px-1.5 text-[#9D968C] hover:text-white"
-                    title="Perkecil"
-                  >
-                    −
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoom(100)}
-                    className="inline-flex items-center gap-1.5 px-1.5 font-medium"
-                    title="Reset Zoom"
-                  >
-                    <svg
-                      className="w-3.5 h-3.5 text-[#B8B1A6]"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <circle cx="11" cy="11" r="7" />
-                      <path d="M21 21l-4.35-4.35" strokeLinecap="round" />
-                    </svg>
-                    <span>{zoom}%</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoom((z) => Math.min(140, z + 10))}
-                    className="px-1.5 text-[#9D968C] hover:text-white"
-                    title="Perbesar"
-                  >
-                    +
-                  </button>
-                </div>
+                )}
               </div>
 
               {pesan && (
@@ -1325,443 +1327,1036 @@ export default function DenahPage({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                <div className="lg:col-span-8 xl:col-span-9 bg-[#191816] rounded-2xl border border-[#2B2927] p-6 sm:p-8 overflow-auto">
-                  <div
-                    style={{ width: `${zoom}%`, minWidth: '100%' }}
-                    className="mx-auto transition-all duration-150"
-                  >
-                    <div
-                      ref={kanvasRef}
-                      onPointerDown={(e) => {
-                        if (e.target === e.currentTarget) {
-                          dispatch({ type: 'PILIH_BOOTH', id: null });
-                        }
-                      }}
-                      style={{ aspectRatio: rasioAspek }}
-                      className="relative w-full overflow-hidden rounded-xl bg-[#EFECE6] shadow-2xl select-none"
-                    >
-                      <img
-                        src={urlGambar}
-                        alt="Denah Acara"
-                        draggable={false}
-                        className="w-full h-full object-fill pointer-events-none"
-                      />
-
-                      <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-[#171715]/85 text-[#E6E1D8] text-[11px] font-medium pointer-events-none">
-                        {namaFileLatar} · latar
-                      </div>
-
-                      {state.present.map((b) => {
-                        const terpilih = b.id === state.selectedId;
-                        const lawanTumpuk = petaLawanTumpuk[b.id];
-                        const bertumpuk =
-                          validasi.idBertumpuk.has(b.id) ||
-                          Boolean(lawanTumpuk);
-                        const keluarBatas = validasi.idKeluarBatas.has(b.id);
-                        const kodeKembar = validasi.idKodeKembar.has(b.id);
-                        const bermasalah =
-                          bertumpuk || keluarBatas || kodeKembar;
-                        const sedangDiajukan = (b.pending_count || 0) > 0;
-
-                        const lebarBoothM = (
-                          (b.w_pct / 100) *
-                          lebarLahanAktif
-                        )
-                          .toFixed(1)
-                          .replace(/\.0$/, '');
-                        const panjangBoothM = (
-                          (b.h_pct / 100) *
-                          panjangLahanAktif
-                        )
-                          .toFixed(1)
-                          .replace(/\.0$/, '');
-
-                        return (
-                          <div
-                            key={b.id}
-                            onPointerDown={(e) =>
-                              mulaiInteraksiKanvas(e, b, 'drag')
-                            }
-                            style={{
-                              left: `${b.x_pct}%`,
-                              top: `${b.y_pct}%`,
-                              width: `${b.w_pct}%`,
-                              height: `${b.h_pct}%`,
-                            }}
-                            className={`absolute rounded-lg flex flex-col items-center justify-center text-center transition-colors px-1 ${
-                              b.locked ? 'cursor-pointer' : 'cursor-move'
-                            } ${
-                              terpilih
-                                ? 'bg-[#1D1C1A]/95 border-2 border-[#E5D5BC] text-[#F7F4EF] shadow-lg z-30'
-                                : bermasalah
-                                ? 'bg-[#1D2D26]/95 border-2 border-[#E05252] text-[#F5B7B7] z-20'
-                                : 'bg-[#193027]/95 border border-[#2C4F41] text-[#F3EFEA] hover:border-[#8C857B] z-10'
-                            }`}
-                          >
-                            {terpilih && bertumpuk && (
-                              <div className="absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-1 rounded-md bg-[#E04F4F] text-white text-[10px] font-bold shadow-md flex items-center gap-1 pointer-events-none">
-                                <span>⚠</span>
-                                <span>
-                                  Bertumpuk dengan {lawanTumpuk || 'booth lain'}
-                                </span>
-                              </div>
-                            )}
-
-                            {!(terpilih && bertumpuk) && sedangDiajukan && (
-                              <div className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-full bg-[#1F273B] border border-[#324061] text-[#A8BDF0] text-[10px] font-bold shadow pointer-events-none">
-                                Diajukan
-                              </div>
-                            )}
-
-                            <span className="text-xs font-extrabold leading-tight truncate max-w-full">
-                              {b.code || '?'}
-                            </span>
-                            <span className="text-[10px] text-[#B8B1A6] leading-tight mt-0.5 truncate max-w-full">
-                              {lebarBoothM}×{panjangBoothM} m
-                            </span>
-
-                            {!b.locked && (
-                              <div
-                                onPointerDown={(e) =>
-                                  mulaiInteraksiKanvas(e, b, 'resize')
-                                }
-                                title="Tarik untuk mengubah ukuran"
-                                className="absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-[#E5D5BC] border border-[#171715] cursor-nwse-resize"
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-4 xl:col-span-3 space-y-4">
-                  <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-extrabold text-[#F5F2EC]">
-                        Booth terpilih
-                      </h2>
+              {tabAktif === 'denah' ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h1 className="text-[28px] font-extrabold tracking-tight text-[#F7F4EF]">
+                        Editor denah
+                      </h1>
+                      <span className="px-3.5 py-1 rounded-full text-xs font-medium bg-[#22201E] border border-[#322F2C] text-[#B8B1A6]">
+                        {acara.status === 'published'
+                          ? 'Terbit · publik'
+                          : pernahTerbit
+                          ? `Draf · pernah terbit · ${totalPengajuanTersimpan} pengajuan tersimpan`
+                          : 'Draf · belum terbit'}
+                      </span>
                     </div>
 
-                    {boothTerpilih ? (
-                      <div className="space-y-4 text-xs">
-                        {boothTerpilih.locked && (
-                          <div className="rounded-xl bg-[#1A202E] border border-[#2C374F] p-3.5 space-y-1.5">
-                            <p className="text-xs font-bold text-[#95B4F0]">
-                              {(boothTerpilih.pending_count || 0) > 0
-                                ? `${boothTerpilih.code || 'Booth'} punya ${boothTerpilih.pending_count} pengajuan menunggu`
-                                : `${boothTerpilih.code || 'Booth'} sudah terisi tenant`}
-                            </p>
-                            <p className="text-[11px] text-[#B4C4E4] leading-relaxed">
-                              Posisi, ukuran, fasilitas, dan penghapusan dikunci
-                              {(boothTerpilih.pending_count || 0) > 0
-                                ? ' sampai pengajuannya diputuskan.'
-                                : ' karena booth sudah disetujui untuk tenant.'}{' '}
-                              Harga sudah terkunci sejak denah pertama kali terbit.
-                            </p>
-                          </div>
-                        )}
-
-                        <div className="space-y-1.5">
-                          <label className="font-semibold text-[#D6D0C7]">
-                            Kode booth
-                          </label>
-                          <input
-                            type="text"
-                            disabled={boothTerpilih.locked}
-                            value={boothTerpilih.code}
-                            onChange={(e) =>
-                              dispatch({
-                                type: 'UBAH_ATRIBUT_BOOTH',
-                                id: boothTerpilih.id,
-                                perubahan: { code: e.target.value },
-                              })
-                            }
-                            placeholder="Contoh: A1"
-                            className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="space-y-1.5">
-                            <label className="font-semibold text-[#D6D0C7]">
-                              Lebar
-                            </label>
-                            <div className="relative">
-                              <input
-                                type="number"
-                                min="0.5"
-                                step="0.5"
-                                disabled={boothTerpilih.locked}
-                                value={Number(
-                                  (
-                                    (boothTerpilih.w_pct / 100) *
-                                    lebarLahanAktif
-                                  ).toFixed(1)
-                                )}
-                                onChange={(e) => {
-                                  const m = Math.max(
-                                    0.5,
-                                    Number(e.target.value) || 0.5
-                                  );
-                                  const wPct = Number(
-                                    ((m / lebarLahanAktif) * 100).toFixed(2)
-                                  );
-                                  dispatch({
-                                    type: 'UBAH_POSISI_UKURAN',
-                                    id: boothTerpilih.id,
-                                    x_pct: boothTerpilih.x_pct,
-                                    y_pct: boothTerpilih.y_pct,
-                                    w_pct: wPct,
-                                    h_pct: boothTerpilih.h_pct,
-                                  });
-                                }}
-                                className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] pl-3.5 pr-7 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
-                              />
-                              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7D766D]">
-                                m
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <label className="font-semibold text-[#D6D0C7]">
-                              Panjang
-                            </label>
-                            <div className="relative">
-                              <input
-                                type="number"
-                                min="0.5"
-                                step="0.5"
-                                disabled={boothTerpilih.locked}
-                                value={Number(
-                                  (
-                                    (boothTerpilih.h_pct / 100) *
-                                    panjangLahanAktif
-                                  ).toFixed(1)
-                                )}
-                                onChange={(e) => {
-                                  const m = Math.max(
-                                    0.5,
-                                    Number(e.target.value) || 0.5
-                                  );
-                                  const hPct = Number(
-                                    ((m / panjangLahanAktif) * 100).toFixed(2)
-                                  );
-                                  dispatch({
-                                    type: 'UBAH_POSISI_UKURAN',
-                                    id: boothTerpilih.id,
-                                    x_pct: boothTerpilih.x_pct,
-                                    y_pct: boothTerpilih.y_pct,
-                                    w_pct: boothTerpilih.w_pct,
-                                    h_pct: hPct,
-                                  });
-                                }}
-                                className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] pl-3.5 pr-7 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
-                              />
-                              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7D766D]">
-                                m
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <p className="text-[11px] text-[#7D766D] leading-relaxed">
-                          Ukuran meter dihitung dari lahan {lebarLahanAktif} ×{' '}
-                          {panjangLahanAktif} m. Posisi disimpan dalam % gambar:
-                          X {boothTerpilih.x_pct}%, Y {boothTerpilih.y_pct}%.
-                        </p>
-
-                        <div className="space-y-1.5">
-                          <label className="font-semibold text-[#D6D0C7]">
-                            Harga sewa
-                          </label>
-                          <div className="relative">
-                            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#7D766D]">
-                              Rp
-                            </span>
-                            <input
-                              type="number"
-                              min="0"
-                              step="25000"
-                              disabled={boothTerpilih.locked || pernahTerbit}
-                              value={boothTerpilih.price}
-                              onChange={(e) =>
-                                dispatch({
-                                  type: 'UBAH_ATRIBUT_BOOTH',
-                                  id: boothTerpilih.id,
-                                  perubahan: {
-                                    price: Math.round(Number(e.target.value) || 0),
-                                  },
-                                })
-                              }
-                              className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] pl-9 pr-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="space-y-2">
-                          <label className="font-semibold text-[#D6D0C7]">
-                            Fasilitas
-                          </label>
-                          <div
-                            className={`flex flex-wrap gap-1.5 ${
-                              boothTerpilih.locked ? 'opacity-50' : ''
-                            }`}
-                          >
-                            {(boothTerpilih.facilities || []).map((f, idx) => (
-                              <span
-                                key={`${f}-${idx}`}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#23211E] border border-[#33302B] text-[11px] text-[#E6E1D8]"
-                              >
-                                <span>{f}</span>
-                                {!boothTerpilih.locked && (
-                                  <button
-                                    type="button"
-                                    onClick={() => hapusFasilitas(idx)}
-                                    className="text-[#8C857B] hover:text-[#F5B7B7]"
-                                  >
-                                    ×
-                                  </button>
-                                )}
-                              </span>
-                            ))}
-
-                            {!sedangTambahFasilitas && (
-                              <button
-                                type="button"
-                                disabled={boothTerpilih.locked}
-                                onClick={() => setSedangTambahFasilitas(true)}
-                                className="px-2.5 py-1 rounded-lg bg-[#181715] border border-dashed border-[#3D3830] text-[11px] text-[#B8B1A6] hover:border-[#E5D5BC] hover:text-[#F3EFEA] disabled:pointer-events-none transition"
-                              >
-                                + Tambah
-                              </button>
-                            )}
-                          </div>
-
-                          {!boothTerpilih.locked && sedangTambahFasilitas && (
-                            <div className="flex gap-1.5 pt-1">
-                              <input
-                                type="text"
-                                value={fasilitasBaru}
-                                onChange={(e) =>
-                                  setFasilitasBaru(e.target.value)
-                                }
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    tambahFasilitas();
-                                  }
-                                }}
-                                placeholder="Contoh: Listrik 900 W"
-                                className="flex-1 rounded-lg bg-[#131312] border border-[#2C2A26] px-2.5 py-1.5 text-[11px] text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
-                              />
-                              <button
-                                type="button"
-                                onClick={tambahFasilitas}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#E5D5BC] text-[#171614] text-[11px] font-bold"
-                              >
-                                Ok
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#7D766D] leading-relaxed">
-                        Klik salah satu kotak booth di kanvas untuk mengubah
-                        kode, ukuran, harga sewa, atau fasilitasnya.
-                      </p>
-                    )}
+                    {/* Legenda warna status booth */}
+                    <div className="flex flex-wrap items-center gap-3.5 px-3.5 py-2 rounded-xl bg-[#181715] border border-[#2A2825] text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 text-[#D6D0C7]">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#193027] border border-[#2C4F41]" />
+                        <span>Tersedia ({jumlahTersedia})</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-[#A8BDF0]">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#1F273B] border border-[#324061]" />
+                        <span>Diajukan ({jumlahDiajukan})</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-[#E5D5BC]">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#4A3823] border border-[#C9A97A]" />
+                        <span>Terisi tenant ({jumlahTerisi})</span>
+                      </span>
+                    </div>
                   </div>
 
-                  {totalMasalah > 0 && (
-                    <div className="rounded-2xl bg-[#2A1718] border border-[#5C292B] p-4 space-y-1.5">
-                      <p className="text-xs font-bold text-[#F28B8B] flex items-center gap-1.5">
-                        <span>⚠</span>
-                        <span>{totalMasalah} masalah sebelum terbit</span>
-                      </p>
-                      <div className="space-y-1 text-[11px] text-[#D89B9B] leading-relaxed">
-                        {daftarMasalah.map((msg, idx) => (
-                          <p key={idx}>{msg}</p>
-                        ))}
+                  {konflikInfo && (
+                    <div className="rounded-2xl bg-[#25171F] border border-[#5B3147] px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="mt-0.5 text-[#E88EA8] shrink-0">
+                          <svg
+                            className="w-5 h-5"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                          >
+                            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                            <line x1="12" y1="9" x2="12" y2="13" />
+                            <line x1="12" y1="17" x2="12.01" y2="17" />
+                          </svg>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-sm font-bold text-[#F5A8BE]">
+                            {konflikInfo.editorName} baru menyimpan versi baru
+                            denah (versi {konflikInfo.serverVersion})
+                          </p>
+                          <p className="text-xs text-[#D6B0BD] leading-relaxed">
+                            Kamu masih mengedit versi {konflikInfo.localVersion}.
+                            Muat versi terbaru dulu supaya perubahanmu tidak
+                            menimpa milik {konflikInfo.editorName}.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0 self-start lg:self-center">
+                        <button
+                          type="button"
+                          onClick={() => setModalPerubahan(true)}
+                          className="px-3.5 py-2 text-xs font-bold text-[#F3EFEA] hover:underline"
+                        >
+                          Lihat perubahan
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sedangMuatUlang}
+                          onClick={handleMuatVersiTerbaru}
+                          className="px-4 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 disabled:opacity-50 transition"
+                        >
+                          {sedangMuatUlang ? 'Memuat...' : 'Muat versi terbaru'}
+                        </button>
                       </div>
                     </div>
                   )}
 
-                  <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2.5 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={
-                          state.present.length > 0
-                            ? 'text-[#7ED9A4] font-bold'
-                            : 'text-[#7D766D]'
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          dispatch({ type: 'PILIH_BOOTH', id: null })
                         }
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#27231E] border border-[#C9A97A] text-[#F3EFEA] text-xs font-medium hover:bg-[#302B25] transition"
                       >
-                        {state.present.length > 0 ? '✓' : '○'}
-                      </span>
-                      <span
-                        className={
-                          state.present.length > 0
-                            ? 'text-[#D6D0C7]'
-                            : 'text-[#7D766D]'
+                        <svg
+                          className="w-4 h-4 shrink-0"
+                          viewBox="0 0 18 18"
+                          fill="none"
+                        >
+                          <path
+                            d="M3 2.25H6.75C7.16421 2.25 7.5 2.58579 7.5 3V6.75C7.5 7.16421 7.16421 7.5 6.75 7.5H3C2.58579 7.5 2.25 7.16421 2.25 6.75V3C2.25 2.58579 2.58579 2.25 3 2.25Z"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M11.25 2.25H15C15.4142 2.25 15.75 2.58579 15.75 3V6.75C15.75 7.16421 15.4142 7.5 15 7.5H11.25C10.8358 7.5 10.5 7.16421 10.5 6.75V3C10.5 2.58579 10.8358 2.25 11.25 2.25Z"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M11.25 10.5H15C15.4142 10.5 15.75 10.8358 15.75 11.25V15C15.75 15.4142 15.4142 15.75 15 15.75H11.25C10.8358 15.75 10.5 15.4142 10.5 15V11.25C10.5 10.8358 10.8358 10.5 11.25 10.5Z"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M3 10.5H6.75C7.16421 10.5 7.5 10.8358 7.5 11.25V15C7.5 15.4142 7.16421 15.75 6.75 15.75H3C2.58579 15.75 2.25 15.4142 2.25 15V11.25C2.25 10.8358 2.58579 10.5 3 10.5Z"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span>Pilih</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => dispatch({ type: 'TAMBAH_BOOTH' })}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] transition"
+                      >
+                        <span className="text-sm leading-none">+</span>
+                        <span>Tambah booth</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          boothTerpilih &&
+                          !boothTerpilih.locked &&
+                          dispatch({ type: 'HAPUS_BOOTH', id: boothTerpilih.id })
                         }
+                        disabled={!boothTerpilih || boothTerpilih.locked}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] disabled:opacity-40 transition"
                       >
-                        Minimal 1 booth ({state.present.length} booth)
-                      </span>
+                        <span>×</span>
+                        <span>Hapus</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => dispatch({ type: 'UNDO' })}
+                        disabled={state.past.length === 0}
+                        title="Urungkan (Ctrl+Z)"
+                        className="p-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] hover:border-[#4A4640] disabled:opacity-35 transition"
+                      >
+                        <svg
+                          className="w-4 h-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path
+                            d="M9 14L4 9l5-5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => dispatch({ type: 'REDO' })}
+                        disabled={state.future.length === 0}
+                        title="Ulangi (Ctrl+Shift+Z)"
+                        className="p-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] hover:border-[#4A4640] disabled:opacity-35 transition"
+                      >
+                        <svg
+                          className="w-4 h-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path
+                            d="M15 14l5-5-5-5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+
+                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] cursor-pointer transition">
+                        <svg
+                          className="w-4 h-4 shrink-0"
+                          viewBox="0 0 18 18"
+                          fill="none"
+                        >
+                          <path
+                            d="M3.75 2.25H14.25C15.0784 2.25 15.75 2.92157 15.75 3.75V14.25C15.75 15.0784 15.0784 15.75 14.25 15.75H3.75C2.92157 15.75 2.25 15.0784 2.25 14.25V3.75C2.25 2.92157 2.92157 2.25 3.75 2.25Z"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M8.25 6.75C8.25 7.57843 7.57843 8.25 6.75 8.25C5.92157 8.25 5.25 7.57843 5.25 6.75C5.25 5.92157 5.92157 5.25 6.75 5.25C7.57843 5.25 8.25 5.92157 8.25 6.75Z"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M15.75 11.25L13.4355 8.93552C13.1542 8.65431 12.7727 8.49634 12.375 8.49634C11.9773 8.49634 11.5958 8.65431 11.3145 8.93552L4.5 15.75"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span>
+                          {sedangUpload
+                            ? 'Mengunggah...'
+                            : 'Ganti gambar denah'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg"
+                          onChange={handleUploadDenah}
+                          disabled={sedangUpload}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => setModalLahan(true)}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] transition"
+                      >
+                        <svg
+                          className="w-4 h-4 shrink-0"
+                          viewBox="0 0 18 18"
+                          fill="none"
+                        >
+                          <path
+                            d="M10.5795 4.1647C10.7877 4.26874 11.0173 4.3229 11.25 4.3229C11.4827 4.3229 11.7123 4.26874 11.9205 4.1647L14.6648 2.7922C14.7792 2.73502 14.9063 2.70806 15.0341 2.71388C15.1619 2.7197 15.2861 2.7581 15.3948 2.82545C15.5036 2.89279 15.5933 2.98684 15.6555 3.09864C15.7177 3.21044 15.7502 3.33628 15.75 3.4642V13.0372C15.7499 13.1764 15.7111 13.3129 15.6378 13.4313C15.5646 13.5498 15.4598 13.6455 15.3353 13.7077L11.9205 15.4155C11.7123 15.5195 11.4827 15.5736 11.25 15.5736C11.0173 15.5736 10.7877 15.5195 10.5795 15.4155L7.4205 13.836C7.2123 13.7319 6.98275 13.6778 6.75 13.6778C6.51726 13.6778 6.2877 13.7319 6.0795 13.836L3.33525 15.2085C3.22077 15.2657 3.09354 15.2926 2.96569 15.2868C2.83784 15.2809 2.71362 15.2424 2.60484 15.175C2.49606 15.1076 2.40635 15.0134 2.34424 14.9015C2.28213 14.7896 2.24969 14.6637 2.25 14.5357V4.96345C2.25008 4.8242 2.28891 4.68773 2.36217 4.56931C2.43542 4.45088 2.54019 4.35519 2.66475 4.29295L6.0795 2.5852C6.2877 2.48116 6.51726 2.427 6.75 2.427C6.98275 2.427 7.2123 2.48116 7.4205 2.5852L10.5795 4.1647Z"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M11.25 4.323V15.573"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M6.75 2.427V13.677"
+                            stroke="#B9B2A7"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span>
+                          Lahan {lebarLahanAktif} × {panjangLahanAktif} m
+                        </span>
+                      </button>
                     </div>
 
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={
-                          validasi.idKodeKembar.size === 0
-                            ? 'text-[#7ED9A4] font-bold'
-                            : 'text-[#E06C6C] font-bold'
-                        }
+                    <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-xs text-[#E6E1D8]">
+                      <button
+                        type="button"
+                        onClick={() => setZoom((z) => Math.max(70, z - 10))}
+                        className="px-1.5 text-[#9D968C] hover:text-white"
+                        title="Perkecil"
                       >
-                        {validasi.idKodeKembar.size === 0 ? '✓' : '!'}
-                      </span>
-                      <span
-                        className={
-                          validasi.idKodeKembar.size === 0
-                            ? 'text-[#D6D0C7]'
-                            : 'text-[#F5B7B7]'
-                        }
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoom(100)}
+                        className="inline-flex items-center gap-1.5 px-1.5 font-medium"
+                        title="Reset Zoom"
                       >
-                        Semua kode unik
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={
-                          validasi.idKeluarBatas.size === 0
-                            ? 'text-[#7ED9A4] font-bold'
-                            : 'text-[#E06C6C] font-bold'
-                        }
+                        <svg
+                          className="w-3.5 h-3.5 text-[#B8B1A6]"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <circle cx="11" cy="11" r="7" />
+                          <path d="M21 21l-4.35-4.35" strokeLinecap="round" />
+                        </svg>
+                        <span>{zoom}%</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoom((z) => Math.min(140, z + 10))}
+                        className="px-1.5 text-[#9D968C] hover:text-white"
+                        title="Perbesar"
                       >
-                        {validasi.idKeluarBatas.size === 0 ? '✓' : '!'}
-                      </span>
-                      <span
-                        className={
-                          validasi.idKeluarBatas.size === 0
-                            ? 'text-[#D6D0C7]'
-                            : 'text-[#F5B7B7]'
-                        }
-                      >
-                        Semua booth di dalam gambar
-                      </span>
+                        +
+                      </button>
                     </div>
                   </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                    <div className="lg:col-span-8 xl:col-span-9 bg-[#191816] rounded-2xl border border-[#2B2927] p-6 sm:p-8 overflow-auto">
+                      <div
+                        style={{ width: `${zoom}%`, minWidth: '100%' }}
+                        className="mx-auto transition-all duration-150"
+                      >
+                        <div
+                          ref={kanvasRef}
+                          onPointerDown={(e) => {
+                            if (e.target === e.currentTarget) {
+                              dispatch({ type: 'PILIH_BOOTH', id: null });
+                            }
+                          }}
+                          style={{ aspectRatio: rasioAspek }}
+                          className="relative w-full overflow-hidden rounded-xl bg-[#EFECE6] shadow-2xl select-none"
+                        >
+                          <img
+                            src={urlGambar}
+                            alt="Denah Acara"
+                            draggable={false}
+                            className="w-full h-full object-fill pointer-events-none"
+                          />
+
+                          <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-[#171715]/85 text-[#E6E1D8] text-[11px] font-medium pointer-events-none">
+                            {namaFileLatar} · latar
+                          </div>
+
+                          {state.present.map((b) => {
+                            const terpilih = b.id === state.selectedId;
+                            const lawanTumpuk = petaLawanTumpuk[b.id];
+                            const bertumpuk =
+                              validasi.idBertumpuk.has(b.id) ||
+                              Boolean(lawanTumpuk);
+                            const keluarBatas = validasi.idKeluarBatas.has(
+                              b.id
+                            );
+                            const kodeKembar = validasi.idKodeKembar.has(b.id);
+                            const bermasalah =
+                              bertumpuk || keluarBatas || kodeKembar;
+                            const sedangDiajukan = (b.pending_count || 0) > 0;
+                            const sudahTerisiTenant = Boolean(b.is_booked);
+
+                            const lebarBoothM = (
+                              (b.w_pct / 100) *
+                              lebarLahanAktif
+                            )
+                              .toFixed(1)
+                              .replace(/\.0$/, '');
+                            const panjangBoothM = (
+                              (b.h_pct / 100) *
+                              panjangLahanAktif
+                            )
+                              .toFixed(1)
+                              .replace(/\.0$/, '');
+
+                            // Pewarnaan kotak booth:
+                            // 1. Terisi tenant -> cokelat keemasan hangat (beda warna saja, tanpa badge atas)
+                            // 2. Diajukan -> hijau/gelap dengan pill "Diajukan" di atas seperti Figma
+                            // 3. Tersedia -> hijau gelap standar
+                            let gayaWarnaBooth =
+                              'bg-[#193027]/95 border border-[#2C4F41] text-[#F3EFEA] hover:border-[#8C857B] z-10';
+
+                            if (bermasalah) {
+                              gayaWarnaBooth =
+                                'bg-[#2D1919]/95 border-2 border-[#E05252] text-[#F5B7B7] z-20';
+                            } else if (sudahTerisiTenant) {
+                              gayaWarnaBooth = terpilih
+                                ? 'bg-[#574128]/95 border-2 border-[#F5E6CE] text-[#FFF8EE] shadow-[0_0_0_3px_rgba(201,169,122,0.35)] z-30'
+                                : 'bg-[#4A3823]/95 border border-[#C9A97A] text-[#F7E8D0] hover:border-[#E5D5BC] z-20';
+                            } else if (terpilih) {
+                              gayaWarnaBooth =
+                                'bg-[#1D1C1A]/95 border-2 border-[#E5D5BC] text-[#F7F4EF] shadow-[0_0_0_3px_rgba(229,213,188,0.22)] z-30';
+                            }
+
+                            return (
+                              <div
+                                key={b.id}
+                                onPointerDown={(e) =>
+                                  mulaiInteraksiKanvas(e, b, 'drag')
+                                }
+                                style={{
+                                  left: `${b.x_pct}%`,
+                                  top: `${b.y_pct}%`,
+                                  width: `${b.w_pct}%`,
+                                  height: `${b.h_pct}%`,
+                                }}
+                                className={`absolute rounded-lg flex flex-col items-center justify-center text-center transition-colors px-1 ${
+                                  b.locked ? 'cursor-pointer' : 'cursor-move'
+                                } ${gayaWarnaBooth}`}
+                              >
+                                {terpilih && bertumpuk && (
+                                  <div className="absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-1 rounded-md bg-[#E04F4F] text-white text-[10px] font-bold shadow-md flex items-center gap-1 pointer-events-none">
+                                    <span>⚠</span>
+                                    <span>
+                                      Bertumpuk dengan{' '}
+                                      {lawanTumpuk || 'booth lain'}
+                                    </span>
+                                  </div>
+                                )}
+
+                                {/* Pill "Diajukan" persis seperti Figma untuk booth yang ada pengajuannya */}
+                                {!(terpilih && bertumpuk) &&
+                                  !sudahTerisiTenant &&
+                                  sedangDiajukan && (
+                                    <div className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-full bg-[#1F273B] border border-[#324061] text-[#A8BDF0] text-[10px] font-bold shadow pointer-events-none">
+                                      {b.pending_count > 1
+                                        ? `${b.pending_count} Diajukan`
+                                        : 'Diajukan'}
+                                    </div>
+                                  )}
+
+                                <span className="text-xs font-extrabold leading-tight truncate max-w-full">
+                                  {b.code || '?'}
+                                </span>
+                                <span
+                                  className={`text-[10px] leading-tight mt-0.5 truncate max-w-full ${
+                                    sudahTerisiTenant
+                                      ? 'text-[#E8CFA8]'
+                                      : 'text-[#B8B1A6]'
+                                  }`}
+                                >
+                                  {lebarBoothM}×{panjangBoothM} m
+                                </span>
+
+                                {!b.locked && (
+                                  <div
+                                    onPointerDown={(e) =>
+                                      mulaiInteraksiKanvas(e, b, 'resize')
+                                    }
+                                    title="Tarik untuk mengubah ukuran"
+                                    className="absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-[#E5D5BC] border border-[#171715] cursor-nwse-resize"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-4 xl:col-span-3 space-y-4">
+                      <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h2 className="text-sm font-extrabold text-[#F5F2EC]">
+                            Booth terpilih
+                          </h2>
+                        </div>
+
+                        {boothTerpilih ? (
+                          <div className="space-y-4 text-xs">
+                            {boothTerpilih.is_booked && (
+                              <div className="rounded-xl bg-[#2B2116] border border-[#735A38] p-3.5 space-y-1.5">
+                                <p className="text-xs font-bold text-[#F2DEC0]">
+                                  {boothTerpilih.code || 'Booth'} sudah terisi
+                                  tenant ·{' '}
+                                  {boothTerpilih.tenant_info?.business_name ||
+                                    'Tenant'}
+                                </p>
+                                <p className="text-[11px] text-[#D8C19E] leading-relaxed">
+                                  Posisi, ukuran, fasilitas, dan penghapusan
+                                  dikunci karena booth sudah disetujui untuk
+                                  tenant. Harga sudah terkunci sejak denah
+                                  pertama kali terbit.
+                                </p>
+                              </div>
+                            )}
+
+                            {!boothTerpilih.is_booked &&
+                              (boothTerpilih.pending_count || 0) > 0 && (
+                                <div className="rounded-xl bg-[#1A202E] border border-[#2C374F] p-3.5 space-y-2">
+                                  <p className="text-xs font-bold text-[#95B4F0]">
+                                    {boothTerpilih.code || 'Booth'} punya{' '}
+                                    {boothTerpilih.pending_count} pengajuan
+                                    menunggu
+                                  </p>
+                                  {boothTerpilih.pending_apps?.length > 0 && (
+                                    <ul className="space-y-1 text-[11px] text-[#C8D5F0]">
+                                      {boothTerpilih.pending_apps.map((app) => (
+                                        <li
+                                          key={app.id}
+                                          className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#141924]"
+                                        >
+                                          <span className="truncate font-semibold">
+                                            {app.business_name}
+                                          </span>
+                                          <span className="text-[10px] text-[#8EA6D9] shrink-0">
+                                            Diajukan
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                  <p className="text-[11px] text-[#B4C4E4] leading-relaxed">
+                                    Posisi, ukuran, fasilitas, dan penghapusan
+                                    dikunci sampai pengajuannya diputuskan. Harga
+                                    sudah terkunci sejak denah pertama kali
+                                    terbit.
+                                  </p>
+                                </div>
+                              )}
+
+                            <div className="space-y-1.5">
+                              <label className="font-semibold text-[#D6D0C7]">
+                                Kode booth
+                              </label>
+                              <input
+                                type="text"
+                                disabled={boothTerpilih.locked}
+                                value={boothTerpilih.code}
+                                onChange={(e) =>
+                                  dispatch({
+                                    type: 'UBAH_ATRIBUT_BOOTH',
+                                    id: boothTerpilih.id,
+                                    perubahan: { code: e.target.value },
+                                  })
+                                }
+                                placeholder="Contoh: A1"
+                                className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                              <div className="space-y-1.5">
+                                <label className="font-semibold text-[#D6D0C7]">
+                                  Lebar
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    min="0.5"
+                                    step="0.5"
+                                    disabled={boothTerpilih.locked}
+                                    value={Number(
+                                      (
+                                        (boothTerpilih.w_pct / 100) *
+                                        lebarLahanAktif
+                                      ).toFixed(1)
+                                    )}
+                                    onChange={(e) => {
+                                      const m = Math.max(
+                                        0.5,
+                                        Number(e.target.value) || 0.5
+                                      );
+                                      const wPct = Number(
+                                        ((m / lebarLahanAktif) * 100).toFixed(2)
+                                      );
+                                      dispatch({
+                                        type: 'UBAH_POSISI_UKURAN',
+                                        id: boothTerpilih.id,
+                                        x_pct: boothTerpilih.x_pct,
+                                        y_pct: boothTerpilih.y_pct,
+                                        w_pct: wPct,
+                                        h_pct: boothTerpilih.h_pct,
+                                      });
+                                    }}
+                                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] pl-3.5 pr-7 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
+                                  />
+                                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7D766D]">
+                                    m
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="space-y-1.5">
+                                <label className="font-semibold text-[#D6D0C7]">
+                                  Panjang
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    min="0.5"
+                                    step="0.5"
+                                    disabled={boothTerpilih.locked}
+                                    value={Number(
+                                      (
+                                        (boothTerpilih.h_pct / 100) *
+                                        panjangLahanAktif
+                                      ).toFixed(1)
+                                    )}
+                                    onChange={(e) => {
+                                      const m = Math.max(
+                                        0.5,
+                                        Number(e.target.value) || 0.5
+                                      );
+                                      const hPct = Number(
+                                        ((m / panjangLahanAktif) * 100).toFixed(
+                                          2
+                                        )
+                                      );
+                                      dispatch({
+                                        type: 'UBAH_POSISI_UKURAN',
+                                        id: boothTerpilih.id,
+                                        x_pct: boothTerpilih.x_pct,
+                                        y_pct: boothTerpilih.y_pct,
+                                        w_pct: boothTerpilih.w_pct,
+                                        h_pct: hPct,
+                                      });
+                                    }}
+                                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] pl-3.5 pr-7 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
+                                  />
+                                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7D766D]">
+                                    m
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <p className="text-[11px] text-[#7D766D] leading-relaxed">
+                              Ukuran meter dihitung dari lahan {lebarLahanAktif}{' '}
+                              × {panjangLahanAktif} m. Posisi disimpan dalam %
+                              gambar: X {boothTerpilih.x_pct}%, Y{' '}
+                              {boothTerpilih.y_pct}%.
+                            </p>
+
+                            <div className="space-y-1.5">
+                              <label className="font-semibold text-[#D6D0C7]">
+                                Harga sewa
+                              </label>
+                              <div className="relative">
+                                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#7D766D]">
+                                  Rp
+                                </span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="25000"
+                                  disabled={
+                                    boothTerpilih.locked || pernahTerbit
+                                  }
+                                  value={boothTerpilih.price}
+                                  onChange={(e) =>
+                                    dispatch({
+                                      type: 'UBAH_ATRIBUT_BOOTH',
+                                      id: boothTerpilih.id,
+                                      perubahan: {
+                                        price: Math.round(
+                                          Number(e.target.value) || 0
+                                        ),
+                                      },
+                                    })
+                                  }
+                                  className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] pl-9 pr-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC] disabled:opacity-45 disabled:cursor-not-allowed"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              <label className="font-semibold text-[#D6D0C7]">
+                                Fasilitas
+                              </label>
+                              <div
+                                className={`flex flex-wrap gap-1.5 ${
+                                  boothTerpilih.locked ? 'opacity-50' : ''
+                                }`}
+                              >
+                                {(boothTerpilih.facilities || []).map(
+                                  (f, idx) => (
+                                    <span
+                                      key={`${f}-${idx}`}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#23211E] border border-[#33302B] text-[11px] text-[#E6E1D8]"
+                                    >
+                                      <span>{f}</span>
+                                      {!boothTerpilih.locked && (
+                                        <button
+                                          type="button"
+                                          onClick={() => hapusFasilitas(idx)}
+                                          className="text-[#8C857B] hover:text-[#F5B7B7]"
+                                        >
+                                          ×
+                                        </button>
+                                      )}
+                                    </span>
+                                  )
+                                )}
+
+                                {!sedangTambahFasilitas && (
+                                  <button
+                                    type="button"
+                                    disabled={boothTerpilih.locked}
+                                    onClick={() =>
+                                      setSedangTambahFasilitas(true)
+                                    }
+                                    className="px-2.5 py-1 rounded-lg bg-[#181715] border border-dashed border-[#3D3830] text-[11px] text-[#B8B1A6] hover:border-[#E5D5BC] hover:text-[#F3EFEA] disabled:pointer-events-none transition"
+                                  >
+                                    + Tambah
+                                  </button>
+                                )}
+                              </div>
+
+                              {!boothTerpilih.locked &&
+                                sedangTambahFasilitas && (
+                                  <div className="flex gap-1.5 pt-1">
+                                    <input
+                                      type="text"
+                                      value={fasilitasBaru}
+                                      onChange={(e) =>
+                                        setFasilitasBaru(e.target.value)
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          tambahFasilitas();
+                                        }
+                                      }}
+                                      placeholder="Contoh: Listrik 900 W"
+                                      className="flex-1 rounded-lg bg-[#131312] border border-[#2C2A26] px-2.5 py-1.5 text-[11px] text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={tambahFasilitas}
+                                      className="px-2.5 py-1.5 rounded-lg bg-[#E5D5BC] text-[#171614] text-[11px] font-bold"
+                                    >
+                                      Ok
+                                    </button>
+                                  </div>
+                                )}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[#7D766D] leading-relaxed">
+                            Klik salah satu kotak booth di kanvas untuk melihat
+                            status pengajuan, tenant terisi, atau mengubah
+                            atributnya.
+                          </p>
+                        )}
+                      </div>
+
+                      {totalMasalah > 0 && (
+                        <div className="rounded-2xl bg-[#2A1718] border border-[#5C292B] p-4 space-y-1.5">
+                          <p className="text-xs font-bold text-[#F28B8B] flex items-center gap-1.5">
+                            <span>⚠</span>
+                            <span>{totalMasalah} masalah sebelum terbit</span>
+                          </p>
+                          <div className="space-y-1 text-[11px] text-[#D89B9B] leading-relaxed">
+                            {daftarMasalah.map((msg, idx) => (
+                              <p key={idx}>{msg}</p>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2.5 text-xs">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={
+                              state.present.length > 0
+                                ? 'text-[#7ED9A4] font-bold'
+                                : 'text-[#7D766D]'
+                            }
+                          >
+                            {state.present.length > 0 ? '✓' : '○'}
+                          </span>
+                          <span
+                            className={
+                              state.present.length > 0
+                                ? 'text-[#D6D0C7]'
+                                : 'text-[#7D766D]'
+                            }
+                          >
+                            Minimal 1 booth ({state.present.length} booth)
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={
+                              validasi.idKodeKembar.size === 0
+                                ? 'text-[#7ED9A4] font-bold'
+                                : 'text-[#E06C6C] font-bold'
+                            }
+                          >
+                            {validasi.idKodeKembar.size === 0 ? '✓' : '!'}
+                          </span>
+                          <span
+                            className={
+                              validasi.idKodeKembar.size === 0
+                                ? 'text-[#D6D0C7]'
+                                : 'text-[#F5B7B7]'
+                            }
+                          >
+                            Semua kode unik
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={
+                              validasi.idKeluarBatas.size === 0
+                                ? 'text-[#7ED9A4] font-bold'
+                                : 'text-[#E06C6C] font-bold'
+                            }
+                          >
+                            {validasi.idKeluarBatas.size === 0 ? '✓' : '!'}
+                          </span>
+                          <span
+                            className={
+                              validasi.idKeluarBatas.size === 0
+                                ? 'text-[#D6D0C7]'
+                                : 'text-[#F5B7B7]'
+                            }
+                          >
+                            Semua booth di dalam gambar
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-6 pt-1">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
+                      <span>
+                        {member?.role === 'ketua' ? 'KETUA ACARA' : 'PANITIA'} ·{' '}
+                        {acara.name}
+                      </span>
+                      <span className="w-7 h-[1px] bg-[#463F35]" />
+                    </div>
+                    <h1 className="text-3xl md:text-[34px] font-extrabold tracking-tight text-[#F7F4EF]">
+                      Moderasi tampilan booth
+                    </h1>
+                    <p className="text-xs text-[#8C857B]">
+                      Tenant bisa mengubah template, warna, logo, dan papan nama
+                      sampai H-1. Kalau ada yang tidak pantas, reset ke
+                      tampilan bawaan dan beri alasan.
+                    </p>
+                  </div>
+
+                  {daftarModerasi.length === 0 ? (
+                    <div className="rounded-2xl bg-[#181715] border border-[#2A2825] p-10 text-center space-y-2">
+                      <p className="text-sm font-bold text-[#E8E3DA]">
+                        Belum ada booth terkonfirmasi
+                      </p>
+                      <p className="text-xs text-[#8C857B] max-w-md mx-auto leading-relaxed">
+                        Kustomisasi tampilan hanya tersedia setelah tenant
+                        menyelesaikan pembayaran dan reservasinya terkonfirmasi.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        {daftarModerasi.map((item) => {
+                          const sedangDipilih =
+                            boothTargetReset?.application_id ===
+                            item.application_id;
+
+                          return (
+                            <div
+                              key={item.application_id}
+                              className={`rounded-2xl bg-[#181715] p-4 flex flex-col justify-between space-y-4 transition ${
+                                sedangDipilih
+                                  ? 'border-2 border-[#C84B4B] shadow-lg'
+                                  : 'border border-[#2A2825]'
+                              }`}
+                            >
+                              <div className="space-y-3.5">
+                                <PratinjauBoothIsometrik
+                                  template={item.template}
+                                  warna={item.color}
+                                  logoUrl={item.logo_url}
+                                  kodeBooth={item.booth_code}
+                                />
+
+                                <div className="space-y-1">
+                                  <h2 className="text-sm font-extrabold text-[#F5F2EC] truncate">
+                                    {item.booth_code} · {item.business_name}
+                                  </h2>
+                                  <p className="text-[11px] text-[#8C857B]">
+                                    {formatWaktuRelatif(item.updated_at)}
+                                  </p>
+                                </div>
+
+                                <p
+                                  className={`text-xs leading-relaxed break-words ${
+                                    sedangDipilih
+                                      ? 'text-[#F28B8B] font-semibold'
+                                      : 'text-[#C5BEB3]'
+                                  }`}
+                                >
+                                  Papan nama: &ldquo;
+                                  {item.signboard_text ||
+                                    item.business_name.toUpperCase()}
+                                  &rdquo;
+                                </p>
+                              </div>
+
+                              <div className="space-y-2 pt-1">
+                                {sedangDipilih ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBoothTargetReset(null);
+                                      setAlasanReset('');
+                                    }}
+                                    className="w-full py-2.5 px-3 rounded-xl bg-[#2E1A1B] border border-[#5B2B2D] text-[#F28B8B] text-xs font-bold hover:bg-[#3A2022] transition"
+                                  >
+                                    Reset ke bawaan
+                                  </button>
+                                ) : (
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setBoothPreview3D(item)}
+                                      className="flex-1 text-center py-2.5 px-3 rounded-xl bg-[#22201E] border border-[#322F2C] text-xs font-bold text-[#E8E3DA] hover:bg-[#2B2825] transition"
+                                    >
+                                      Lihat di 3D
+                                    </button>
+
+                                    {member?.role === 'ketua' && (
+                                      <button
+                                        type="button"
+                                        title="Reset tampilan ke bawaan"
+                                        onClick={() => {
+                                          setBoothTargetReset(item);
+                                          setAlasanReset('');
+                                        }}
+                                        className="px-3 py-2.5 rounded-xl bg-[#22201E] border border-[#322F2C] text-xs font-semibold text-[#B8B1A6] hover:border-[#C84B4B] hover:text-[#F28B8B] transition"
+                                      >
+                                        Reset
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {boothTargetReset && member?.role === 'ketua' && (
+                        <form
+                          onSubmit={handleResetTampilanBooth}
+                          className="rounded-2xl bg-[#261617] border border-[#5E282A] p-6 space-y-4"
+                        >
+                          <div className="space-y-1.5">
+                            <h3 className="text-sm font-extrabold text-[#F59B9B] flex items-center gap-2">
+                              <span>⚠</span>
+                              <span>
+                                Reset tampilan {boothTargetReset.booth_code} ·{' '}
+                                {boothTargetReset.business_name}
+                              </span>
+                            </h3>
+                            <p className="text-xs text-[#D69D9D] leading-relaxed">
+                              Template, warna, logo, dan papan nama kembali ke
+                              bawaan. Tenant mendapat notifikasi berisi alasanmu
+                              dan masih bisa mengubahnya lagi sampai H-1.
+                            </p>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-bold text-[#F3EFEA]">
+                              Alasan (dikirim ke tenant)
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={alasanReset}
+                              onChange={(e) => setAlasanReset(e.target.value)}
+                              placeholder="Contoh: Emoji dan huruf kapital berlebihan di papan nama. Pakai nama usaha saja."
+                              className="w-full rounded-xl bg-[#1A1313] border border-[#492527] px-4 py-3 text-xs text-[#F3EFEA] placeholder-[#8E6C6C] focus:outline-none focus:border-[#E06C6C]"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-4 pt-1">
+                            <button
+                              type="button"
+                              disabled={sedangResetTampilan}
+                              onClick={() => {
+                                setBoothTargetReset(null);
+                                setAlasanReset('');
+                              }}
+                              className="px-4 py-2.5 rounded-xl bg-[#292323] border border-[#3E3434] text-xs font-bold text-[#E8E3DA] hover:bg-[#342C2C] transition"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={
+                                sedangResetTampilan || !alasanReset.trim()
+                              }
+                              className="text-xs font-bold text-[#F28B8B] hover:underline disabled:opacity-40"
+                            >
+                              {sedangResetTampilan
+                                ? 'Mereset tampilan...'
+                                : 'Reset tampilan'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </>
+                  )}
                 </div>
-              </div>
+              )}
             </>
           )}
         </div>
 
-        {/* MODAL K18 */}
+        <ModalBooth3D
+          item={boothPreview3D}
+          onClose={() => setBoothPreview3D(null)}
+          bolehReset={member?.role === 'ketua'}
+          onPilihReset={(item) => {
+            setBoothTargetReset(item);
+            setAlasanReset('');
+          }}
+        />
+
         {modalPerubahan && konflikInfo && (
           <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4">
             <div className="w-full max-w-md rounded-2xl bg-[#1E1C19] border border-[#34302A] p-6 space-y-5 shadow-2xl">
@@ -1815,7 +2410,6 @@ export default function DenahPage({
           </div>
         )}
 
-        {/* MODAL LAHAN */}
         {modalLahan && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4">
             <form
@@ -1879,7 +2473,6 @@ export default function DenahPage({
           </div>
         )}
 
-        {/* MODAL K11 */}
         {modalTerbit && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4">
             <div className="w-full max-w-md rounded-2xl bg-[#1E1C19] border border-[#34302A] p-6 space-y-5 shadow-2xl">
