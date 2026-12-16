@@ -3,8 +3,8 @@ import KetuaLayout from '../../../../components/Ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
-function ambilInisial(nama, email) {
-  const sumber = (nama || email || 'P').trim();
+function ambilInisial(nama) {
+  const sumber = (nama || 'P').trim();
   const bagian = sumber.split(/\s+/);
   if (bagian.length >= 2) {
     return `${bagian[0][0]}${bagian[1][0]}`.toUpperCase();
@@ -23,7 +23,7 @@ export async function getServerSideProps(context) {
   const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
@@ -57,21 +57,20 @@ export async function getServerSideProps(context) {
     };
   }
 
-  // Ambil semua anggota panitia untuk acara ini beserta profilnya
+  // Ambil daftar anggota event_members + nama & WA dari profiles (sesuai kontrak data)
   const { data: daftarAnggota } = await supabase
     .from('event_members')
     .select(
       `
       user_id,
       role,
-      division,
       can_edit_map,
       can_verify_payment,
       created_at,
-      profiles (
+      profiles!event_members_user_id_fkey (
         id,
         full_name,
-        email
+        phone_wa
       )
     `
     )
@@ -90,7 +89,10 @@ export async function getServerSideProps(context) {
       acara,
       acaraSaya: acaraSaya || [],
       member,
-      profil: profil || { full_name: 'Ketua', email: claims.email || '' },
+      profil: {
+        ...(profil || { full_name: 'Ketua' }),
+        email: claims.email || '',
+      },
       anggotaAwal: anggotaTerurut,
     },
   };
@@ -134,10 +136,40 @@ export default function PanitiaIzinPage({
   const [sedangTambah, setSedangTambah] = useState(false);
   const [sedangUpdateId, setSedangUpdateId] = useState(null);
   const [modalHapus, setModalHapus] = useState(null);
-  const [errorBelumDaftar, setErrorBelumDaftar] = useState(null);
+  const [errorTambah, setErrorTambah] = useState(null);
   const [pesan, setPesan] = useState(null);
 
   const adalahKetua = member?.role === 'ketua';
+
+  async function muatUlangAnggota(supabase) {
+    const { data: terbaru } = await supabase
+      .from('event_members')
+      .select(
+        `
+        user_id,
+        role,
+        can_edit_map,
+        can_verify_payment,
+        created_at,
+        profiles!event_members_user_id_fkey (
+          id,
+          full_name,
+          phone_wa
+        )
+      `
+      )
+      .eq('event_id', acara.id)
+      .order('created_at', { ascending: true });
+
+    if (terbaru) {
+      const terurut = [...terbaru].sort((a, b) => {
+        if (a.role === 'ketua' && b.role !== 'ketua') return -1;
+        if (a.role !== 'ketua' && b.role === 'ketua') return 1;
+        return 0;
+      });
+      setAnggota(terurut);
+    }
+  }
 
   async function handleTambahPanitia(e) {
     e.preventDefault();
@@ -147,99 +179,75 @@ export default function PanitiaIzinPage({
     if (!targetEmail) return;
 
     setSedangTambah(true);
-    setErrorBelumDaftar(null);
+    setErrorTambah(null);
     setPesan(null);
 
     try {
       const supabase = createClient();
 
-      // 1. Cari akun di tabel profiles berdasarkan email
-      const { data: targetProfil, error: errProfil } = await supabase
-        .from('profiles')
-        .select('id, full_name, email')
-        .ilike('email', targetEmail)
-        .maybeSingle();
+      // Panggil RPC resmi sesuai Kontrak Data bagian 2
+      const { error: errRpc } = await supabase.rpc('add_committee_member', {
+        p_event_id: acara.id,
+        p_email: targetEmail,
+        p_can_edit_map: izinDenahBaru,
+        p_can_verify: izinBayarBaru,
+      });
 
-      if (errProfil) throw errProfil;
-
-      if (!targetProfil) {
-        setErrorBelumDaftar(
-          `${targetEmail} belum punya akun CampusBooth. Minta dia mendaftar dulu, lalu tambahkan lagi.`
-        );
+      if (errRpc) {
+        setErrorTambah(errRpc.message);
         return;
       }
 
-      // 2. Cek apakah sudah terdaftar sebagai panitia di acara ini
-      const sudahAda = anggota.some((a) => a.user_id === targetProfil.id);
-      if (sudahAda) {
-        setPesan({
-          jenis: 'error',
-          teks: `${targetProfil.full_name || targetEmail} sudah terdaftar sebagai panitia di acara ini.`,
-        });
-        return;
-      }
-
-      // 3. Simpan ke tabel event_members
-      const { data: memberBaru, error: errInsert } = await supabase
-        .from('event_members')
-        .insert({
-          event_id: acara.id,
-          user_id: targetProfil.id,
-          role: 'panitia',
-          can_edit_map: izinDenahBaru,
-          can_verify_payment: izinBayarBaru,
-        })
-        .select('user_id, role, can_edit_map, can_verify_payment, created_at')
-        .single();
-
-      if (errInsert) throw errInsert;
-
-      setAnggota((prev) => [
-        ...prev,
-        {
-          ...memberBaru,
-          profiles: targetProfil,
-        },
-      ]);
+      await muatUlangAnggota(supabase);
 
       setEmailBaru('');
       setIzinDenahBaru(true);
       setIzinBayarBaru(false);
       setPesan({
         jenis: 'sukses',
-        teks: `${targetProfil.full_name || targetEmail} berhasil ditambahkan sebagai panitia.`,
+        teks: `${targetEmail} berhasil ditambahkan sebagai panitia.`,
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menambahkan panitia.',
-      });
+      setErrorTambah(err.message || 'Gagal menambahkan panitia.');
     } finally {
       setSedangTambah(false);
     }
   }
 
-  async function handleToggleIzin(targetUserId, field, nilaiBaru) {
+  async function handleToggleIzin(item, field, nilaiBaru) {
     if (!adalahKetua) return;
 
-    setSedangUpdateId(`${targetUserId}-${field}`);
+    const nextEditMap =
+      field === 'can_edit_map' ? nilaiBaru : Boolean(item.can_edit_map);
+    const nextVerify =
+      field === 'can_verify_payment'
+        ? nilaiBaru
+        : Boolean(item.can_verify_payment);
+
+    setSedangUpdateId(`${item.user_id}-${field}`);
     setPesan(null);
 
-    // Optimistic UI update
     const snapshotSebelumnya = [...anggota];
     setAnggota((prev) =>
-      prev.map((item) =>
-        item.user_id === targetUserId ? { ...item, [field]: nilaiBaru } : item
+      prev.map((row) =>
+        row.user_id === item.user_id
+          ? {
+              ...row,
+              can_edit_map: nextEditMap,
+              can_verify_payment: nextVerify,
+            }
+          : row
       )
     );
 
     try {
       const supabase = createClient();
-      const { error } = await supabase
-        .from('event_members')
-        .update({ [field]: nilaiBaru })
-        .eq('event_id', acara.id)
-        .eq('user_id', targetUserId);
+      const { error } = await supabase.rpc('update_committee_permissions', {
+        p_event_id: acara.id,
+        p_user_id: item.user_id,
+        p_can_edit_map: nextEditMap,
+        p_can_verify: nextVerify,
+      });
 
       if (error) throw error;
     } catch (err) {
@@ -261,11 +269,10 @@ export default function PanitiaIzinPage({
 
     try {
       const supabase = createClient();
-      const { error } = await supabase
-        .from('event_members')
-        .delete()
-        .eq('event_id', acara.id)
-        .eq('user_id', itemTarget.user_id);
+      const { error } = await supabase.rpc('remove_committee_member', {
+        p_event_id: acara.id,
+        p_user_id: itemTarget.user_id,
+      });
 
       if (error) throw error;
 
@@ -287,17 +294,6 @@ export default function PanitiaIzinPage({
     } finally {
       setSedangUpdateId(null);
     }
-  }
-
-  function keteranganSubNama(item) {
-    if (item.role === 'ketua') return 'Ketua Acara';
-    const emailMember = (item.profiles?.email || '').toLowerCase();
-    const emailKontakAcara = (acara.contact_email || '').toLowerCase();
-    if (item.division) return item.division;
-    if (emailKontakAcara && emailMember === emailKontakAcara) {
-      return 'Kontak resmi';
-    }
-    return 'Panitia';
   }
 
   return (
@@ -363,9 +359,9 @@ export default function PanitiaIzinPage({
                     value={emailBaru}
                     onChange={(e) => {
                       setEmailBaru(e.target.value);
-                      if (errorBelumDaftar) setErrorBelumDaftar(null);
+                      if (errorTambah) setErrorTambah(null);
                     }}
-                    placeholder="fikri.ramadhan@kampus.ac.id"
+                    placeholder="campusbooth.business+panitia1@gmail.com"
                     className="flex-1 px-4 py-2.5 rounded-xl bg-[#1C1B19] border border-[#2B2926] text-xs text-[#E8E3DA] placeholder-[#6B655D] focus:outline-none focus:border-[#E5D5BC] transition"
                   />
 
@@ -410,7 +406,7 @@ export default function PanitiaIzinPage({
                 <thead>
                   <tr className="border-b border-[#262422] text-[11px] font-medium text-[#8C857B]">
                     <th className="py-3.5 px-6 w-[34%]">Nama</th>
-                    <th className="py-3.5 px-4 w-[28%]">Email</th>
+                    <th className="py-3.5 px-4 w-[28%]">Kontak / WhatsApp</th>
                     <th className="py-3.5 px-4 w-[14%]">Edit denah</th>
                     <th className="py-3.5 px-4 w-[14%]">Verifikasi bayar</th>
                     <th className="py-3.5 px-6 text-right w-[10%]"></th>
@@ -421,15 +417,16 @@ export default function PanitiaIzinPage({
                     const isKetuaRow = item.role === 'ketua';
                     const namaLengkap =
                       item.profiles?.full_name || 'Pengguna CampusBooth';
-                    const emailAnggota = item.profiles?.email || '-';
-                    const inisial = ambilInisial(namaLengkap, emailAnggota);
+                    const kontakWa =
+                      item.profiles?.phone_wa ||
+                      (item.user_id === profil?.id ? profil?.email : '-');
+                    const inisial = ambilInisial(namaLengkap);
 
                     return (
                       <tr
                         key={item.user_id}
                         className="hover:bg-[#1C1B18] transition-colors"
                       >
-                        {/* Kolom Nama + Avatar Inisial */}
                         <td className="py-4 px-6">
                           <div className="flex items-center gap-3.5">
                             <div className="w-9 h-9 rounded-full bg-[#24221F] border border-[#322F2B] flex items-center justify-center text-[11px] font-bold text-[#D6D0C7] shrink-0">
@@ -440,18 +437,16 @@ export default function PanitiaIzinPage({
                                 {namaLengkap}
                               </p>
                               <p className="text-[11px] text-[#8C857B] mt-0.5">
-                                {keteranganSubNama(item)}
+                                {isKetuaRow ? 'Ketua Acara' : 'Panitia'}
                               </p>
                             </div>
                           </div>
                         </td>
 
-                        {/* Kolom Email */}
                         <td className="py-4 px-4 text-[#B8B1A6]">
-                          {emailAnggota}
+                          {kontakWa || '-'}
                         </td>
 
-                        {/* Kolom Edit denah */}
                         <td className="py-4 px-4">
                           {isKetuaRow ? (
                             <span className="text-[11px] text-[#7D766D]">
@@ -465,17 +460,12 @@ export default function PanitiaIzinPage({
                                 sedangUpdateId === `${item.user_id}-can_edit_map`
                               }
                               onChange={(val) =>
-                                handleToggleIzin(
-                                  item.user_id,
-                                  'can_edit_map',
-                                  val
-                                )
+                                handleToggleIzin(item, 'can_edit_map', val)
                               }
                             />
                           )}
                         </td>
 
-                        {/* Kolom Verifikasi bayar */}
                         <td className="py-4 px-4">
                           {isKetuaRow ? (
                             <span className="text-[11px] text-[#7D766D]">
@@ -491,7 +481,7 @@ export default function PanitiaIzinPage({
                               }
                               onChange={(val) =>
                                 handleToggleIzin(
-                                  item.user_id,
+                                  item,
                                   'can_verify_payment',
                                   val
                                 )
@@ -500,7 +490,6 @@ export default function PanitiaIzinPage({
                           )}
                         </td>
 
-                        {/* Kolom Aksi Hapus */}
                         <td className="py-4 px-6 text-right">
                           {!isKetuaRow && adalahKetua && (
                             <button
@@ -519,11 +508,10 @@ export default function PanitiaIzinPage({
               </table>
             </div>
 
-            {/* Banner Error Email Belum Terdaftar di Bagian Bawah Tabel */}
-            {errorBelumDaftar && (
+            {errorTambah && (
               <div className="px-6 py-3.5 bg-[#2A1718] border-t border-[#4F2527] flex items-center gap-2.5 text-xs text-[#E89B9B]">
                 <span className="shrink-0">✉</span>
-                <span>{errorBelumDaftar}</span>
+                <span>{errorTambah}</span>
               </div>
             )}
           </section>
@@ -546,8 +534,7 @@ export default function PanitiaIzinPage({
               <p className="text-xs text-[#9D968C] leading-relaxed">
                 Akses{' '}
                 <span className="font-semibold text-[#F3EFEA]">
-                  {modalHapus.profiles?.full_name ||
-                    modalHapus.profiles?.email}
+                  {modalHapus.profiles?.full_name || 'panitia ini'}
                 </span>{' '}
                 untuk mengelola acara{' '}
                 <span className="font-semibold text-[#F3EFEA]">
