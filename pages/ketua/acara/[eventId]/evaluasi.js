@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import KetuaLayout from '../../../../components/ketua/KetuaLayout';
+import KetuaLayout from '../../../../components/Ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
