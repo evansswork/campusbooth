@@ -79,18 +79,27 @@ function buatKodeOtomatis(booths) {
 }
 
 export function buatStateAwalDenah(boothsAwal = []) {
-  const normalisasi = (boothsAwal || []).map((b) => ({
-    id: b.id || buatIdSementara(),
-    code: b.code || '',
-    x_pct: Number(b.x_pct) || 0,
-    y_pct: Number(b.y_pct) || 0,
-    w_pct: Number(b.w_pct) || 8,
-    h_pct: Number(b.h_pct) || 8,
-    price: Number(b.price) || 0,
-    facilities: Array.isArray(b.facilities) ? b.facilities : [],
-    status: b.status || 'available',
-    locked: Boolean(b.locked),
-  }));
+  const normalisasi = (boothsAwal || []).map((b) => {
+    const pendingCount = Number(b.pending_count || 0);
+    const isBooked = Boolean(b.is_booked);
+    return {
+      ...b,
+      id: b.id || buatIdSementara(),
+      code: b.code || '',
+      x_pct: Number(b.x_pct) || 0,
+      y_pct: Number(b.y_pct) || 0,
+      w_pct: Number(b.w_pct) || 8,
+      h_pct: Number(b.h_pct) || 8,
+      price: Number(b.price) || 0,
+      facilities: Array.isArray(b.facilities) ? b.facilities : [],
+      status: b.status || 'available',
+      pending_count: pendingCount,
+      pending_apps: Array.isArray(b.pending_apps) ? b.pending_apps : [],
+      is_booked: isBooked,
+      tenant_info: b.tenant_info || null,
+      locked: Boolean(b.locked || isBooked || pendingCount > 0),
+    };
+  });
 
   return {
     past: [],
@@ -138,6 +147,10 @@ export function denahReducer(state, action) {
         price: Number(action.price) || 250000,
         facilities: action.facilities || ['Listrik 450W', '1 Meja & 2 Kursi'],
         status: 'available',
+        pending_count: 0,
+        pending_apps: [],
+        is_booked: false,
+        tenant_info: null,
         locked: false,
       };
       return simpanKeRiwayat(state, [...state.present, boothBaru], idBaru);
