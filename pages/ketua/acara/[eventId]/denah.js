@@ -1,18 +1,18 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
-import KetuaLayout from '../../../../components/Ketua/KetuaLayout';
+import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import {
   denahReducer,
   buatStateAwalDenah,
   validasiBooths,
-} from '../../../../components/Ketua/denahReducer';
+} from '../../../../components/ketua/denahReducer';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET, PATH, linkPublik, cekFile } from '@/lib/storage';
 
 const ModalBooth3D = dynamic(
-  () => import('../../../../components/Ketua/ModalBooth3D'),
+  () => import('../../../../components/ketua/ModalBooth3D'),
   { ssr: false }
 );
 

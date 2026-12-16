@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import KetuaLayout from '../../../../components/Ketua/KetuaLayout';
+import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -62,6 +62,21 @@ function singkatNamaPemilik(nama) {
   return `${bagian[0]} ${bagian[bagian.length - 1][0]}.`;
 }
 
+function hitungDefaultTenggatUlang(acara) {
+  // Default 2 x 24 jam dari sekarang, dibatasi maksimal H-1 23:59 jika tanggal acara tersedia
+  const duaHariKeDepan = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  if (acara?.start_date) {
+    const tglAcara = new Date(`${acara.start_date}T00:00:00`);
+    const batasHMin1 = new Date(tglAcara);
+    batasHMin1.setDate(tglAcara.getDate() - 1);
+    batasHMin1.setHours(23, 59, 0, 0);
+    if (!Number.isNaN(batasHMin1.getTime()) && batasHMin1 < duaHariKeDepan) {
+      return batasHMin1.toISOString();
+    }
+  }
+  return duaHariKeDepan.toISOString();
+}
+
 export async function getServerSideProps(context) {
   const auth = await requireUser(context);
   if (auth.redirect) return auth;
@@ -73,7 +88,7 @@ export async function getServerSideProps(context) {
   const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
@@ -107,6 +122,18 @@ export async function getServerSideProps(context) {
     };
   }
 
+  const isKetua = member.role === 'ketua';
+  const bisaVerifikasi = isKetua || Boolean(member.can_verify_payment);
+
+  if (!bisaVerifikasi) {
+    return {
+      redirect: {
+        destination: `/ketua/acara/${acara.slug || acara.id}`,
+        permanent: false,
+      },
+    };
+  }
+
   const { data: daftarPengajuan } = await supabase
     .from('applications')
     .select(
@@ -117,7 +144,12 @@ export async function getServerSideProps(context) {
       tenant_id,
       business_name,
       status,
-      payment_due_at,
+      amount,
+      price_snapshot,
+      payment_deadline,
+      reservation_number,
+      letter_emailed_at,
+      verified_at,
       refund_bank,
       refund_account_no,
       refund_account_name,
@@ -134,6 +166,7 @@ export async function getServerSideProps(context) {
         file_path,
         status,
         rejected_reason,
+        resubmit_deadline,
         uploaded_at,
         reviewed_at
       )
@@ -151,21 +184,29 @@ export async function getServerSideProps(context) {
 
   const pengajuanDenganUrl = await Promise.all(
     (daftarPengajuan || []).map(async (item) => {
-      const proofs = item.payment_proofs || [];
+      const proofs = [...(item.payment_proofs || [])].sort(
+        (a, b) => new Date(a.uploaded_at || 0) - new Date(b.uploaded_at || 0)
+      );
       const latestProof = proofs[proofs.length - 1] || null;
       let proofSignedUrl = null;
+      const isPdfProof = Boolean(
+        latestProof?.file_path?.toLowerCase().endsWith('.pdf')
+      );
 
       if (latestProof?.file_path) {
         const { data: signed } = await supabase.storage
-          .from('payment-proofs')
+          .from('bukti-bayar')
           .createSignedUrl(latestProof.file_path, 3600);
         proofSignedUrl = signed?.signedUrl || null;
       }
 
       return {
         ...item,
+        nominal_tagihan:
+          item.amount ?? item.price_snapshot ?? item.booths?.price ?? 0,
         latest_proof: latestProof,
         proof_signed_url: proofSignedUrl,
+        is_pdf_proof: isPdfProof,
       };
     })
   );
@@ -175,7 +216,10 @@ export async function getServerSideProps(context) {
       acara,
       acaraSaya: acaraSaya || [],
       member,
-      profil: profil || { full_name: 'Ketua', email: claims.email || '' },
+      profil: {
+        ...(profil || { full_name: isKetua ? 'Ketua' : 'Panitia' }),
+        email: claims.email || '',
+      },
       pengajuanAwal: pengajuanDenganUrl,
     },
   };
@@ -214,6 +258,7 @@ export default function PembayaranKetuaPage({
   const [cekTenggat, setCekTenggat] = useState(true);
   const [alasanTolak, setAlasanTolak] = useState('');
   const [sedangProsesBayar, setSedangProsesBayar] = useState(false);
+  const [sedangKirimUlangSurat, setSedangKirimUlangSurat] = useState(false);
 
   // State Modal K16: Tandai Tenant Mengundurkan Diri
   const [modalMundurTerbuka, setModalMundurTerbuka] = useState(false);
@@ -238,7 +283,11 @@ export default function PembayaranKetuaPage({
       };
     }
 
-    const tglAcara = new Date(startRaw);
+    const tglAcara = new Date(
+      typeof startRaw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(startRaw)
+        ? `${startRaw}T00:00:00`
+        : startRaw
+    );
     const tglHMin1 = new Date(tglAcara);
     tglHMin1.setDate(tglAcara.getDate() - 1);
     tglHMin1.setHours(0, 0, 0, 0);
@@ -274,7 +323,7 @@ export default function PembayaranKetuaPage({
     ).length;
     const selesai = daftarRefund.filter((a) => a.status === 'refunded').length;
     const totalNominal = daftarRefund.reduce(
-      (acc, a) => acc + Number(a.booths?.price || 0),
+      (acc, a) => acc + Number(a.nominal_tagihan || 0),
       0
     );
     return { menunggu, selesai, totalNominal };
@@ -317,18 +366,19 @@ export default function PembayaranKetuaPage({
     try {
       const supabase = createClient();
       const ekstensi = fileBuktiRefund.name.split('.').pop() || 'jpg';
-      const storagePath = `${acara.id}/${itemRefundAktif.id}-${Date.now()}.${ekstensi}`;
+      // Path resmi sesuai kontrak data bagian 4: {event_id}/{application_id}/refund-{timestamp}.{ext}
+      const storagePath = `${acara.id}/${itemRefundAktif.id}/refund-${Date.now()}.${ekstensi}`;
 
       const { error: errUpload } = await supabase.storage
-        .from('refund-proofs')
-        .upload(storagePath, fileBuktiRefund, { upsert: true });
+        .from('bukti-refund')
+        .upload(storagePath, fileBuktiRefund, { upsert: false });
 
       if (errUpload) throw errUpload;
 
       const { data: updatedApp, error: errRpc } = await supabase.rpc(
         'complete_refund',
         {
-          p_application_id: itemRefundAktif.id,
+          p_id: itemRefundAktif.id,
           p_proof_path: storagePath,
         }
       );
@@ -414,36 +464,83 @@ export default function PembayaranKetuaPage({
     setPesan(null);
 
     try {
-      const supabase = createClient();
-      const rpcName =
-        keputusan === 'approve' ? 'approve_payment' : 'reject_payment';
-      const params =
-        keputusan === 'approve'
-          ? { p_application_id: itemPayAktif.id }
-          : {
-              p_application_id: itemPayAktif.id,
-              p_reason: alasanTolak.trim(),
-            };
+      if (keputusan === 'approve') {
+        // Wajib lewat API Route agar RPC verify_payment + PDF + Email Nodemailer berjalan atomik
+        const res = await fetch(
+          `/api/payments/${itemPayAktif.id}/verify`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(
+            json?.error || json?.message || 'Gagal memverifikasi pembayaran.'
+          );
+        }
 
-      const { error } = await supabase.rpc(rpcName, params);
-      if (error) throw error;
+        const dataPengajuan = json.pengajuan || {};
+        setDaftarPengajuan((prev) =>
+          prev.map((item) =>
+            item.id === itemPayAktif.id
+              ? {
+                  ...item,
+                  status: 'confirmed',
+                  reservation_number:
+                    dataPengajuan.reservation_number || item.reservation_number,
+                  verified_at:
+                    dataPengajuan.verified_at || new Date().toISOString(),
+                  letter_emailed_at: json.email?.terkirim
+                    ? new Date().toISOString()
+                    : item.letter_emailed_at,
+                }
+              : item
+          )
+        );
 
-      const statusBaru =
-        keputusan === 'approve' ? 'confirmed' : 'awaiting_payment';
+        const infoEmail = json.email?.terkirim
+          ? ` Surat konfirmasi PDF terkirim ke ${json.email.ke || 'email tenant'}.`
+          : ' Verifikasi berhasil, namun pengiriman email surat tertunda (bisa dikirim ulang).';
 
-      setDaftarPengajuan((prev) =>
-        prev.map((item) =>
-          item.id === itemPayAktif.id ? { ...item, status: statusBaru } : item
-        )
-      );
-      setAlasanTolak('');
-      setPesan({
-        jenis: 'sukses',
-        teks:
-          keputusan === 'approve'
-            ? `Pembayaran ${itemPayAktif.business_name} berhasil diverifikasi.`
-            : `Bukti transfer ${itemPayAktif.business_name} ditolak.`,
-      });
+        setPesan({
+          jenis: 'sukses',
+          teks: `Pembayaran ${itemPayAktif.business_name} berhasil diverifikasi.${infoEmail}`,
+        });
+      } else {
+        // Tolak bukti transfer memakai RPC resmi reject_payment_proof
+        if (!itemPayAktif.latest_proof?.id) {
+          throw new Error('Data bukti pembayaran tidak ditemukan untuk ditolak.');
+        }
+
+        const supabase = createClient();
+        const deadlineBaru = hitungDefaultTenggatUlang(acara);
+
+        const { error } = await supabase.rpc('reject_payment_proof', {
+          p_proof_id: itemPayAktif.latest_proof.id,
+          p_reason: alasanTolak.trim(),
+          p_deadline: deadlineBaru,
+        });
+
+        if (error) throw error;
+
+        setDaftarPengajuan((prev) =>
+          prev.map((item) =>
+            item.id === itemPayAktif.id
+              ? {
+                  ...item,
+                  status: 'awaiting_payment',
+                  payment_deadline: deadlineBaru,
+                }
+              : item
+          )
+        );
+        setAlasanTolak('');
+        setPesan({
+          jenis: 'sukses',
+          teks: `Bukti transfer ${itemPayAktif.business_name} ditolak. Tenant diminta mengunggah ulang sebelum ${formatTanggalJam(deadlineBaru)}.`,
+        });
+      }
     } catch (err) {
       setPesan({
         jenis: 'error',
@@ -454,31 +551,64 @@ export default function PembayaranKetuaPage({
     }
   }
 
-  async function handleBatalkanReservasiExpired() {
+  async function handleKirimUlangSurat() {
     if (!itemPayAktif || !bisaVerifikasi) return;
+
+    setSedangKirimUlangSurat(true);
+    setPesan(null);
+
+    try {
+      const res = await fetch(
+        `/api/letters/${itemPayAktif.id}/resend`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(
+          json?.error || json?.message || 'Gagal mengirim ulang surat.'
+        );
+      }
+
+      setDaftarPengajuan((prev) =>
+        prev.map((item) =>
+          item.id === itemPayAktif.id
+            ? { ...item, letter_emailed_at: new Date().toISOString() }
+            : item
+        )
+      );
+      setPesan({
+        jenis: 'sukses',
+        teks: `Surat konfirmasi berhasil dikirim ulang ke ${
+          json.ke || 'email tenant'
+        }.`,
+      });
+    } catch (err) {
+      setPesan({
+        jenis: 'error',
+        teks: err.message || 'Gagal mengirim ulang surat konfirmasi.',
+      });
+    } finally {
+      setSedangKirimUlangSurat(false);
+    }
+  }
+
+  async function handleBatalkanReservasiExpired() {
+    if (!itemPayAktif || !isKetua) return;
 
     setSedangProsesBayar(true);
     setPesan(null);
 
     try {
       const supabase = createClient();
-      const { error: errApp } = await supabase
-        .from('applications')
-        .update({
-          status: 'cancelled',
-          cancelled_reason: 'Melewati tenggat pembayaran',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', itemPayAktif.id);
+      const { error } = await supabase.rpc('cancel_reservation', {
+        p_id: itemPayAktif.id,
+        p_reason: 'Melewati tenggat pembayaran',
+      });
 
-      if (errApp) throw errApp;
-
-      if (itemPayAktif.booth_id) {
-        await supabase
-          .from('booths')
-          .update({ status: 'available' })
-          .eq('id', itemPayAktif.booth_id);
-      }
+      if (error) throw error;
 
       setDaftarPengajuan((prev) =>
         prev.filter((item) => item.id !== itemPayAktif.id)
@@ -500,7 +630,7 @@ export default function PembayaranKetuaPage({
   }
 
   // =========================================================================
-  // LOGIKA MODAL K16: TANDAI TENANT MENGUNDURKAN DIRI
+  // LOGIKA MODAL K16: TANDAI TENANT MENGUNDURKAN DIRI (KHUSUS KETUA)
   // =========================================================================
   function bukaModalMundur() {
     setCatatanMundur('');
@@ -527,35 +657,12 @@ export default function PembayaranKetuaPage({
     try {
       const supabase = createClient();
 
-      // Panggil RPC jika tersedia di Supabase
-      const { error: errRpc } = await supabase.rpc('mark_tenant_withdrawn', {
-        p_application_id: itemPayAktif.id,
-        p_note: catatanBersih,
+      // Panggil RPC resmi sesuai kontrak data bagian 9.10
+      const { error: errRpc } = await supabase.rpc('mark_resigned', {
+        p_id: itemPayAktif.id,
       });
 
-      // Fallback update tabel applications & booths secara langsung
-      if (errRpc) {
-        const { error: errApp } = await supabase
-          .from('applications')
-          .update({
-            status: 'withdrawn',
-            withdrawal_note: catatanBersih,
-            withdrawn_at: new Date().toISOString(),
-          })
-          .eq('id', itemPayAktif.id);
-
-        if (errApp) throw errApp;
-
-        if (itemPayAktif.booth_id) {
-          const statusBoothBaru = infoJadwalHMin1.sudahMasukHMin1
-            ? 'closed'
-            : 'available';
-          await supabase
-            .from('booths')
-            .update({ status: statusBoothBaru })
-            .eq('id', itemPayAktif.booth_id);
-        }
-      }
+      if (errRpc) throw errRpc;
 
       setDaftarPengajuan((prev) =>
         prev.filter((item) => item.id !== itemPayAktif.id)
@@ -708,7 +815,7 @@ export default function PembayaranKetuaPage({
                                 {item.booths?.code || '-'}
                               </td>
                               <td className="py-4 px-3 text-[#D6D0C7] whitespace-nowrap">
-                                {formatRupiah(item.booths?.price)}
+                                {formatRupiah(item.nominal_tagihan)}
                               </td>
                               <td className="py-4 px-3 whitespace-nowrap">
                                 {adaRekening ? (
@@ -771,7 +878,7 @@ export default function PembayaranKetuaPage({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[#8C857B]">Nominal</span>
                         <span className="font-bold text-[#F5F2EC]">
-                          {formatRupiah(itemRefundAktif.booths?.price)}
+                          {formatRupiah(itemRefundAktif.nominal_tagihan)}
                         </span>
                       </div>
 
@@ -800,13 +907,13 @@ export default function PembayaranKetuaPage({
                           {formatTanggalJam(itemRefundAktif.refunded_at)}.
                         </p>
                       </div>
-                    ) : (
+                    ) : isKetua ? (
                       <>
                         <label className="block rounded-xl bg-[#1F1C18] border border-dashed border-[#4D4438] hover:border-[#786956] p-6 text-center cursor-pointer transition space-y-1.5">
                           <input
                             type="file"
-                            accept="image/*,.pdf"
-                            disabled={!isKetua || sedangProsesRefund}
+                            accept="image/png,image/jpeg,application/pdf"
+                            disabled={sedangProsesRefund}
                             onChange={(e) =>
                               setFileBuktiRefund(e.target.files?.[0] || null)
                             }
@@ -831,32 +938,30 @@ export default function PembayaranKetuaPage({
                               : 'Unggah bukti transfer refund'}
                           </p>
                           <p className="text-[11px] text-[#7D766D]">
-                            Disimpan privat, terlihat oleh tenant
+                            PNG, JPG, atau PDF (maks. 5 MB)
                           </p>
                         </label>
 
-                        {isKetua ? (
-                          <button
-                            type="button"
-                            disabled={
-                              sedangProsesRefund ||
-                              !rekeningLengkap ||
-                              !fileBuktiRefund
-                            }
-                            onClick={handleTandaiRefundSelesai}
-                            className="w-full py-3 px-4 rounded-xl bg-[#A3D9BE] text-[#13241B] text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
-                          >
-                            {sedangProsesRefund
-                              ? 'Menyimpan bukti refund...'
-                              : 'Tandai Refund Selesai'}
-                          </button>
-                        ) : (
-                          <p className="text-[11px] text-center text-[#8C857B]">
-                            Hanya Ketua acara yang dapat menandai refund
-                            selesai.
-                          </p>
-                        )}
+                        <button
+                          type="button"
+                          disabled={
+                            sedangProsesRefund ||
+                            !rekeningLengkap ||
+                            !fileBuktiRefund
+                          }
+                          onClick={handleTandaiRefundSelesai}
+                          className="w-full py-3 px-4 rounded-xl bg-[#A3D9BE] text-[#13241B] text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
+                        >
+                          {sedangProsesRefund
+                            ? 'Menyimpan bukti refund...'
+                            : 'Tandai Refund Selesai'}
+                        </button>
                       </>
+                    ) : (
+                      <div className="rounded-xl bg-[#1D1C1A] border border-[#2A2825] p-4 text-xs text-[#9D968C]">
+                        Pengembalian dana (refund) hanya dapat diproses oleh
+                        Ketua Acara.
+                      </div>
                     )}
                   </>
                 )}
@@ -873,7 +978,7 @@ export default function PembayaranKetuaPage({
   // =========================================================================
   const totalMasuk = daftarPengajuan
     .filter((a) => a.status === 'confirmed')
-    .reduce((acc, a) => acc + Number(a.booths?.price || 0), 0);
+    .reduce((acc, a) => acc + Number(a.nominal_tagihan || 0), 0);
 
   return (
     <KetuaLayout
@@ -895,7 +1000,8 @@ export default function PembayaranKetuaPage({
             <div className="space-y-1.5">
               <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
                 <span>
-                  {isKetua ? 'KETUA ACARA' : 'PANITIA'} · {acara.name}
+                  {isKetua ? 'KETUA ACARA' : 'PANITIA VERIFIKASI'} ·{' '}
+                  {acara.name}
                 </span>
                 <span className="w-7 h-[1px] bg-[#463F35]" />
               </div>
@@ -965,8 +1071,8 @@ export default function PembayaranKetuaPage({
                     const aktif = item.id === itemPayAktif?.id;
                     const isExpired =
                       item.status === 'awaiting_payment' &&
-                      item.payment_due_at &&
-                      new Date(item.payment_due_at) < new Date();
+                      item.payment_deadline &&
+                      new Date(item.payment_deadline) < new Date();
 
                     return (
                       <div
@@ -988,7 +1094,7 @@ export default function PembayaranKetuaPage({
                             </p>
                             <p className="text-xs text-[#9D968C] mt-0.5">
                               {item.booths?.code || '-'} ·{' '}
-                              {formatRupiah(item.booths?.price)}
+                              {formatRupiah(item.nominal_tagihan)}
                             </p>
                           </div>
 
@@ -1018,8 +1124,7 @@ export default function PembayaranKetuaPage({
                         {isExpired && (
                           <div className="pt-1 space-y-2">
                             <p className="text-[11px] text-[#E08484]">
-                              ⚠ Tidak ada bukti sejak tenggat. Booth kembali
-                              Tersedia.
+                              ⚠ Tenggat pembayaran terlewati.
                             </p>
                           </div>
                         )}
@@ -1040,15 +1145,22 @@ export default function PembayaranKetuaPage({
               ) : (
                 <div className="space-y-6">
                   {/* Header Detail Tenant */}
-                  <div className="pb-4 border-b border-[#252320]">
-                    <h2 className="text-lg font-extrabold text-[#F7F4EF]">
-                      {itemPayAktif.business_name} · Booth{' '}
-                      {itemPayAktif.booths?.code || '-'}
-                    </h2>
-                    <p className="text-xs text-[#8C857B] mt-0.5">
-                      Tagihan {formatRupiah(itemPayAktif.booths?.price)} ·
-                      Diajukan {formatTanggalJam(itemPayAktif.created_at)}
-                    </p>
+                  <div className="pb-4 border-b border-[#252320] flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-extrabold text-[#F7F4EF]">
+                        {itemPayAktif.business_name} · Booth{' '}
+                        {itemPayAktif.booths?.code || '-'}
+                      </h2>
+                      <p className="text-xs text-[#8C857B] mt-0.5">
+                        Tagihan {formatRupiah(itemPayAktif.nominal_tagihan)} ·
+                        Diajukan {formatTanggalJam(itemPayAktif.created_at)}
+                      </p>
+                    </div>
+                    {itemPayAktif.reservation_number && (
+                      <span className="px-3 py-1 rounded-lg bg-[#23211E] border border-[#34312C] text-[11px] font-mono font-bold text-[#E5D5BC]">
+                        {itemPayAktif.reservation_number}
+                      </span>
+                    )}
                   </div>
 
                   {/* KONDISI 1: PERLU VERIFIKASI (payment_review) */}
@@ -1061,18 +1173,34 @@ export default function PembayaranKetuaPage({
                             Bukti transfer
                           </p>
                           {itemPayAktif.proof_signed_url ? (
-                            <a
-                              href={itemPayAktif.proof_signed_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="block rounded-lg overflow-hidden border border-[#2F2D29]"
-                            >
-                              <img
-                                src={itemPayAktif.proof_signed_url}
-                                alt="Bukti transfer"
-                                className="w-full h-52 object-cover"
-                              />
-                            </a>
+                            itemPayAktif.is_pdf_proof ? (
+                              <a
+                                href={itemPayAktif.proof_signed_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex flex-col items-center justify-center h-44 rounded-lg bg-[#1A1917] border border-[#2F2D29] hover:border-[#E5D5BC] transition text-center p-4 space-y-2"
+                              >
+                                <span className="text-xs font-bold text-[#E5D5BC]">
+                                  Dokumen Bukti Transfer (PDF)
+                                </span>
+                                <span className="text-[11px] text-[#9D968C] underline">
+                                  Klik untuk membuka PDF di tab baru
+                                </span>
+                              </a>
+                            ) : (
+                              <a
+                                href={itemPayAktif.proof_signed_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block rounded-lg overflow-hidden border border-[#2F2D29]"
+                              >
+                                <img
+                                  src={itemPayAktif.proof_signed_url}
+                                  alt="Bukti transfer"
+                                  className="w-full h-52 object-cover"
+                                />
+                              </a>
+                            )
                           ) : (
                             <div className="rounded-xl bg-[#1A1917] border border-[#282623] p-5 text-center space-y-1.5">
                               <p className="text-xs font-semibold text-[#9D968C]">
@@ -1201,11 +1329,18 @@ export default function PembayaranKetuaPage({
                         </p>
                         <p className="text-[#8C857B]">
                           Batas waktu pembayaran:{' '}
-                          {formatTanggalJam(itemPayAktif.payment_due_at)}
+                          {formatTanggalJam(itemPayAktif.payment_deadline)}
                         </p>
+                        {itemPayAktif.latest_proof?.status === 'rejected' &&
+                          itemPayAktif.latest_proof?.rejected_reason && (
+                            <p className="text-[#E08484] pt-1">
+                              Bukti sebelumnya ditolak:{' '}
+                              {itemPayAktif.latest_proof.rejected_reason}
+                            </p>
+                          )}
                       </div>
 
-                      {bisaVerifikasi && (
+                      {isKetua && (
                         <button
                           type="button"
                           disabled={sedangProsesBayar}
@@ -1221,7 +1356,7 @@ export default function PembayaranKetuaPage({
                   {/* KONDISI 3: TERKONFIRMASI (confirmed) */}
                   {itemPayAktif.status === 'confirmed' && (
                     <div className="space-y-4">
-                      <div className="p-4 rounded-xl bg-[#14231B] border border-[#244433] space-y-1.5 text-xs">
+                      <div className="p-4 rounded-xl bg-[#14231B] border border-[#244433] space-y-2 text-xs">
                         <p className="font-bold text-[#8CE0B5]">
                           Pembayaran telah terverifikasi lunas
                         </p>
@@ -1236,6 +1371,28 @@ export default function PembayaranKetuaPage({
                           </span>
                           .
                         </p>
+
+                        {/* Aksi Surat Konfirmasi PDF (Bisa diakses Ketua & Panitia Verifikasi) */}
+                        <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                          <a
+                            href={`/api/letters/${itemPayAktif.id}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3.5 py-2 rounded-xl bg-[#1C3327] border border-[#2F5943] text-[11px] font-bold text-[#B6F0D1] hover:bg-[#234031] transition"
+                          >
+                            Lihat Surat Konfirmasi (PDF)
+                          </a>
+                          <button
+                            type="button"
+                            disabled={sedangKirimUlangSurat}
+                            onClick={handleKirimUlangSurat}
+                            className="px-3.5 py-2 rounded-xl bg-[#1A2921] border border-[#2A4738] text-[11px] font-semibold text-[#98CBB0] hover:text-white disabled:opacity-50 transition"
+                          >
+                            {sedangKirimUlangSurat
+                              ? 'Mengirim ulang...'
+                              : 'Kirim ulang email surat'}
+                          </button>
+                        </div>
                       </div>
 
                       {isKetua && (
@@ -1268,7 +1425,7 @@ export default function PembayaranKetuaPage({
       </div>
 
       {/* =================================================================== */}
-      {/* MODAL K16: TANDAI TENANT MENGUNDURKAN DIRI                          */}
+      {/* MODAL K16: TANDAI TENANT MENGUNDURKAN DIRI (KHUSUS KETUA)           */}
       {/* =================================================================== */}
       {modalMundurTerbuka && itemPayAktif && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">

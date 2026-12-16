@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
-import { Logo } from '../../../components/Ketua/Icon';
+import { Logo } from '../../../components/ketua/Icon';
 
 function formatTanggalPendek(tanggalStr) {
   if (!tanggalStr) return '-';

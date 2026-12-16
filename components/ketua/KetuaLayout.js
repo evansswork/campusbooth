@@ -126,6 +126,31 @@ export default function KetuaLayout({
   const canEditMap = isKetua || Boolean(member?.can_edit_map);
   const canVerifyPayment = isKetua || Boolean(member?.can_verify_payment);
 
+  // Guard otomatis jika Panitia mengakses langsung URL yang tidak diizinkan
+  useEffect(() => {
+    if (!currentEventId || !member) return;
+    const pathBersih = router.asPath.split('?')[0];
+    const base = `/ketua/acara/${currentEventId}`;
+
+    const terlarangUntukPanitia =
+      (!isKetua &&
+        (pathBersih === `${base}/panitia-izin` ||
+          pathBersih === `${base}/evaluasi`)) ||
+      (!canEditMap && pathBersih === `${base}/denah`) ||
+      (!canVerifyPayment && pathBersih === `${base}/pembayaran`);
+
+    if (terlarangUntukPanitia) {
+      router.replace(base);
+    }
+  }, [
+    currentEventId,
+    member,
+    isKetua,
+    canEditMap,
+    canVerifyPayment,
+    router,
+  ]);
+
   const allMenus = [
     {
       label: 'Dashboard',
@@ -167,7 +192,7 @@ export default function KetuaLayout({
       label: 'Setelah acara',
       href: `/ketua/acara/${currentEventId}/evaluasi`,
       ikon: 'evaluasi',
-      visible: true,
+      visible: isKetua,
     },
   ];
 
