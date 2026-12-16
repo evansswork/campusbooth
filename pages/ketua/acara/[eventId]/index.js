@@ -77,6 +77,19 @@ function hitungHMinSatu(startStr) {
   return d.toISOString();
 }
 
+function deskripsiIzinPanitia(canVerifyPayment, canEditMap) {
+  if (canVerifyPayment && canEditMap) {
+    return 'Kamu panitia dengan izin verifikasi pembayaran & atur denah';
+  }
+  if (canVerifyPayment) {
+    return 'Kamu panitia dengan izin verifikasi pembayaran';
+  }
+  if (canEditMap) {
+    return 'Kamu panitia dengan izin atur denah';
+  }
+  return 'Kamu terdaftar sebagai panitia di acara ini';
+}
+
 export async function getServerSideProps(context) {
   const auth = await requireUser(context);
   if (auth.redirect) return auth;
@@ -88,18 +101,21 @@ export async function getServerSideProps(context) {
   const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
       .from('event_members')
-      .select('role, can_edit_map, can_verify_payment, events(id, slug, name, status)')
+      .select(
+        'role, can_edit_map, can_verify_payment, events(id, slug, name, status, start_date, end_date)'
+      )
       .eq('user_id', userId),
   ]);
 
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-    eventId
-  );
+  const isUuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      eventId
+    );
 
   const queryAcara = supabase.from('events').select('*');
   const { data: acara, error: errAcara } = isUuid
@@ -116,10 +132,32 @@ export async function getServerSideProps(context) {
   if (!member) {
     return {
       redirect: {
-        destination: '/ketua',
+        destination: '/ketua/acara',
         permanent: false,
       },
     };
+  }
+
+  // Ambil nama Ketua Acara untuk ditampilkan di banner info Panitia
+  let ketuaNama = acara.contact_name || 'Ketua Acara';
+  const { data: ketuaMember } = await supabase
+    .from('event_members')
+    .select('user_id')
+    .eq('event_id', acara.id)
+    .eq('role', 'ketua')
+    .limit(1)
+    .maybeSingle();
+
+  if (ketuaMember?.user_id) {
+    const { data: ketuaProfil } = await supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('id', ketuaMember.user_id)
+      .maybeSingle();
+
+    if (ketuaProfil?.full_name) {
+      ketuaNama = ketuaProfil.full_name;
+    }
   }
 
   // Ambil data booths & applications acara ini
@@ -170,7 +208,11 @@ export async function getServerSideProps(context) {
       acara,
       acaraSaya: acaraSaya || [],
       member,
-      profil: profil || { full_name: 'Ketua', email: claims.email || '' },
+      ketuaNama,
+      profil: {
+        ...(profil || { id: userId, full_name: 'Pengguna' }),
+        email: claims.email || '',
+      },
       boothsAwal: daftarBooth || [],
       applicationsAwal: daftarPengajuan || [],
       designsAwal: daftarDesain || [],
@@ -182,6 +224,7 @@ export default function DashboardKetuaPage({
   acara,
   acaraSaya,
   member,
+  ketuaNama,
   profil,
   boothsAwal = [],
   applicationsAwal = [],
@@ -192,8 +235,12 @@ export default function DashboardKetuaPage({
   const [pesan, setPesan] = useState(null);
 
   const eventSlug = acara.slug || acara.id;
-  const isKetua = member?.role === 'ketua';
-  const namaDepan = (profil?.full_name || 'Ketua').trim().split(/\s+/)[0];
+  const isKetua = !member || member.role === 'ketua';
+  const canEditMap = isKetua || Boolean(member?.can_edit_map);
+  const canVerifyPayment = isKetua || Boolean(member?.can_verify_payment);
+
+  const fallbackNama = isKetua ? 'Ketua' : 'Panitia';
+  const namaDepan = (profil?.full_name || fallbackNama).trim().split(/\s+/)[0];
 
   // Hitung seluruh metrik & item "Perlu tindakan" secara dinamis
   const analisis = useMemo(() => {
@@ -217,8 +264,7 @@ export default function DashboardKetuaPage({
         ['awaiting_payment', 'payment_review'].includes(a.status)
       );
       const ditutup =
-        b.is_closed ||
-        apps.some((a) => a.closes_booth === true);
+        b.is_closed || apps.some((a) => a.closes_booth === true);
 
       let statusDenah = 'tersedia';
       if (adaConfirmed) {
@@ -292,9 +338,7 @@ export default function DashboardKetuaPage({
     });
 
     const desainPertama = desainPerluCek[0]
-      ? applications.find(
-          (a) => a.id === desainPerluCek[0].application_id
-        )
+      ? applications.find((a) => a.id === desainPerluCek[0].application_id)
       : null;
 
     return {
@@ -370,6 +414,29 @@ export default function DashboardKetuaPage({
     return 1;
   }, [acara.status, acara.start_date, acara.registration_end]);
 
+  // Tombol utama kanan atas disesuaikan dengan peran & izin
+  const aksiUtamaKanan = useMemo(() => {
+    if (isKetua) {
+      return {
+        label: 'Tinjau pengajuan',
+        href: `/ketua/acara/${eventSlug}/pengajuan`,
+      };
+    }
+    if (canVerifyPayment) {
+      return {
+        label: 'Periksa pembayaran',
+        href: `/ketua/acara/${eventSlug}/pembayaran`,
+      };
+    }
+    if (canEditMap) {
+      return {
+        label: 'Editor denah',
+        href: `/ketua/acara/${eventSlug}/denah`,
+      };
+    }
+    return null;
+  }, [isKetua, canVerifyPayment, canEditMap, eventSlug]);
+
   async function handleBatalkanReservasi(app) {
     if (!isKetua) return;
     setSedangBatalkanId(app.id);
@@ -410,6 +477,14 @@ export default function DashboardKetuaPage({
           Math.round((analisis.tersediaCount / analisis.totalBooth) * 100)
         )
       : 0;
+
+  // Cek apakah ada item "Perlu tindakan" yang tampil sesuai peran
+  const adaTindakanTampil =
+    (isKetua && analisis.submittedCount > 0) ||
+    (canVerifyPayment && analisis.paymentReviewCount > 0) ||
+    (isKetua && analisis.tagihanLewatTenggat.length > 0) ||
+    (isKetua && Boolean(acara.registration_end)) ||
+    (isKetua && analisis.desainPerluCekCount > 0);
 
   return (
     <KetuaLayout
@@ -465,14 +540,49 @@ export default function DashboardKetuaPage({
               >
                 Lihat denah publik
               </Link>
-              <Link
-                href={`/ketua/acara/${eventSlug}/pengajuan`}
-                className="px-4 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
-              >
-                Tinjau pengajuan
-              </Link>
+              {aksiUtamaKanan && (
+                <Link
+                  href={aksiUtamaKanan.href}
+                  className="px-4 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
+                >
+                  {aksiUtamaKanan.label}
+                </Link>
+              )}
             </div>
           </div>
+
+          {/* Banner Informasi Khusus Panitia (K21) */}
+          {!isKetua && (
+            <div className="rounded-2xl bg-[#161E2E] border border-[#2A3B5C] px-5 py-4 flex items-start gap-3.5">
+              <div className="w-9 h-9 rounded-xl bg-[#202D47] border border-[#324770] text-[#8FB0F2] flex items-center justify-center shrink-0 mt-0.5">
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+              </div>
+              <div className="space-y-0.5 text-xs">
+                <p className="font-bold text-[#9AB8F5]">
+                  {deskripsiIzinPanitia(canVerifyPayment, canEditMap)}
+                </p>
+                <p className="text-[#B8C4DC] leading-relaxed">
+                  Menu lain hanya untuk Ketua atau panitia dengan izin lain.
+                  Butuh akses tambahan? Hubungi{' '}
+                  <span className="font-semibold text-[#E3ECFF]">
+                    {ketuaNama}
+                  </span>{' '}
+                  (Ketua acara).
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Notifikasi Feedback */}
           {pesan && (
@@ -580,7 +690,13 @@ export default function DashboardKetuaPage({
                 {analisis.totalMenungguBayar}
               </p>
 
-              <p className="text-[11px] text-[#7D766D]">
+              <p
+                className={`text-[11px] ${
+                  analisis.tagihanLewatTenggat.length > 0
+                    ? 'text-[#E08A9B] font-semibold'
+                    : 'text-[#7D766D]'
+                }`}
+              >
                 {analisis.tagihanLewatTenggat.length > 0
                   ? `${analisis.tagihanLewatTenggat.length} lewat tenggat`
                   : `${analisis.paymentReviewCount} siap diverifikasi`}
@@ -621,8 +737,8 @@ export default function DashboardKetuaPage({
               </h2>
 
               <div className="space-y-3">
-                {/* Item 1: Proposal menunggu review */}
-                {analisis.submittedCount > 0 && (
+                {/* Item 1: Proposal menunggu review (Khusus Ketua) */}
+                {isKetua && analisis.submittedCount > 0 && (
                   <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#1D1C19] border border-[#292724]">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-[#1B2234] border border-[#293552] flex items-center justify-center text-[#7FA6F7] shrink-0">
@@ -658,8 +774,8 @@ export default function DashboardKetuaPage({
                   </div>
                 )}
 
-                {/* Item 2: Bukti transfer menunggu verifikasi */}
-                {analisis.paymentReviewCount > 0 && (
+                {/* Item 2: Bukti transfer menunggu verifikasi (Ketua & Panitia izin verifikasi) */}
+                {canVerifyPayment && analisis.paymentReviewCount > 0 && (
                   <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#1D1C19] border border-[#292724]">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-[#1B2234] border border-[#293552] flex items-center justify-center text-[#7FA6F7] shrink-0">
@@ -694,38 +810,38 @@ export default function DashboardKetuaPage({
                   </div>
                 )}
 
-                {/* Item 3: Tagihan lewat tenggat */}
-                {analisis.tagihanLewatTenggat.map((app) => (
-                  <div
-                    key={app.id}
-                    className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#221919] border border-[#3D2526]"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-[#331D1E] border border-[#52292B] flex items-center justify-center text-[#E87A7A] shrink-0">
-                        <svg
-                          className="w-4 h-4"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                        >
-                          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                          <line x1="12" y1="9" x2="12" y2="13" />
-                          <line x1="12" y1="17" x2="12.01" y2="17" />
-                        </svg>
+                {/* Item 3: Tagihan lewat tenggat (Khusus Ketua) */}
+                {isKetua &&
+                  analisis.tagihanLewatTenggat.map((app) => (
+                    <div
+                      key={app.id}
+                      className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#221919] border border-[#3D2526]"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-[#331D1E] border border-[#52292B] flex items-center justify-center text-[#E87A7A] shrink-0">
+                          <svg
+                            className="w-4 h-4"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                          >
+                            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                            <line x1="12" y1="9" x2="12" y2="13" />
+                            <line x1="12" y1="17" x2="12.01" y2="17" />
+                          </svg>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#F5F2EC]">
+                            Tagihan {app.booths?.code || 'Booth'} lewat tenggat
+                          </p>
+                          <p className="text-[11px] text-[#A89A9A] truncate mt-0.5">
+                            {app.business_name} belum mengunggah bukti sejak{' '}
+                            {formatTanggalJamWib(app.payment_due_at)}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#F5F2EC]">
-                          Tagihan {app.booths?.code || 'Booth'} lewat tenggat
-                        </p>
-                        <p className="text-[11px] text-[#A89A9A] truncate mt-0.5">
-                          {app.business_name} belum mengunggah bukti sejak{' '}
-                          {formatTanggalJamWib(app.payment_due_at)}
-                        </p>
-                      </div>
-                    </div>
 
-                    {isKetua ? (
                       <button
                         type="button"
                         disabled={sedangBatalkanId === app.id}
@@ -736,19 +852,11 @@ export default function DashboardKetuaPage({
                           ? 'Membatalkan...'
                           : 'Batalkan reservasi'}
                       </button>
-                    ) : (
-                      <Link
-                        href={`/ketua/acara/${eventSlug}/pembayaran`}
-                        className="px-4 py-2 rounded-xl bg-[#252320] border border-[#34312D] text-xs font-semibold text-[#E8E3DA] shrink-0"
-                      >
-                        Lihat
-                      </Link>
-                    )}
-                  </div>
-                ))}
+                    </div>
+                  ))}
 
-                {/* Item 4: Info tenggat pendaftaran */}
-                {acara.registration_end && (
+                {/* Item 4: Info tenggat pendaftaran (Khusus Ketua) */}
+                {isKetua && acara.registration_end && (
                   <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#1D1C19] border border-[#292724]">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-[#2B1F27] border border-[#452F3E] flex items-center justify-center text-[#D694AF] shrink-0">
@@ -783,8 +891,8 @@ export default function DashboardKetuaPage({
                   </div>
                 )}
 
-                {/* Item 5: Tampilan papan nama booth perlu dicek */}
-                {analisis.desainPerluCekCount > 0 && (
+                {/* Item 5: Tampilan papan nama booth perlu dicek (Khusus Ketua) */}
+                {isKetua && analisis.desainPerluCekCount > 0 && (
                   <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#1D1C19] border border-[#292724]">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-[#2B1F27] border border-[#452F3E] flex items-center justify-center text-[#D694AF] shrink-0">
@@ -822,16 +930,12 @@ export default function DashboardKetuaPage({
                 )}
 
                 {/* Empty state jika tidak ada tindakan mendesak */}
-                {analisis.submittedCount === 0 &&
-                  analisis.paymentReviewCount === 0 &&
-                  analisis.tagihanLewatTenggat.length === 0 &&
-                  !acara.registration_end &&
-                  analisis.desainPerluCekCount === 0 && (
-                    <div className="py-10 text-center text-xs text-[#7D766D]">
-                      Semua tugas sudah tertangani. Tidak ada tindakan mendesak
-                      saat ini.
-                    </div>
-                  )}
+                {!adaTindakanTampil && (
+                  <div className="py-10 text-center text-xs text-[#7D766D]">
+                    Semua tugas sudah tertangani. Tidak ada tindakan mendesak
+                    saat ini.
+                  </div>
+                )}
               </div>
             </section>
 
@@ -853,62 +957,118 @@ export default function DashboardKetuaPage({
                 </div>
 
                 {/* Kanvas Mini Denah */}
-                <Link
-                  href={`/ketua/acara/${eventSlug}/denah`}
-                  className="block rounded-xl bg-[#131312] border border-[#262422] p-4 hover:border-[#3A3732] transition"
-                >
-                  {/* Panggung */}
-                  <div className="w-36 mx-auto mb-3.5 py-1 rounded bg-[#23211E] border border-[#322F2A] text-center text-[9px] font-bold tracking-[0.18em] text-[#9D968C] uppercase">
-                    PANGGUNG
-                  </div>
-
-                  {/* Grid Booth */}
-                  {analisis.boothDenganStatus.length === 0 ? (
-                    <div className="py-8 text-center text-[11px] text-[#6E6860]">
-                      Belum ada booth di denah. Klik untuk membuka editor.
+                {canEditMap ? (
+                  <Link
+                    href={`/ketua/acara/${eventSlug}/denah`}
+                    className="block rounded-xl bg-[#131312] border border-[#262422] p-4 hover:border-[#3A3732] transition"
+                  >
+                    {/* Panggung */}
+                    <div className="w-36 mx-auto mb-3.5 py-1 rounded bg-[#23211E] border border-[#322F2A] text-center text-[9px] font-bold tracking-[0.18em] text-[#9D968C] uppercase">
+                      PANGGUNG
                     </div>
-                  ) : (
-                    <div className="grid grid-cols-8 gap-1.5">
-                      {analisis.boothDenganStatus.slice(0, 32).map((b) => {
-                        let styleBooth =
-                          'bg-[#17281F] border-[#264A37] text-[#8EE3B1]';
-                        if (b.statusDenah === 'dipesan') {
-                          styleBooth =
-                            'bg-[#2C2316] border-[#523F22] text-[#E8C587]';
-                        } else if (
-                          b.statusDenah === 'terisi' ||
-                          b.statusDenah === 'ditutup'
-                        ) {
-                          styleBooth =
-                            'bg-[#1B1A18] border-[#262422] text-[#5C5750]';
-                        }
 
-                        return (
-                          <div
-                            key={b.id}
-                            className={`aspect-square rounded border flex flex-col items-center justify-center leading-none ${styleBooth}`}
-                          >
-                            <span className="text-[8px] font-bold">
-                              {b.code}
-                            </span>
-                            <span className="text-[6px] opacity-70 mt-0.5">
-                              {b.statusDenah === 'tersedia'
-                                ? 'Kosong'
-                                : b.statusDenah === 'dipesan'
-                                ? 'Dipesan'
-                                : 'Terisi'}
-                            </span>
-                          </div>
-                        );
-                      })}
+                    {/* Grid Booth */}
+                    {analisis.boothDenganStatus.length === 0 ? (
+                      <div className="py-8 text-center text-[11px] text-[#6E6860]">
+                        Belum ada booth di denah. Klik untuk membuka editor.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-8 gap-1.5">
+                        {analisis.boothDenganStatus.slice(0, 32).map((b) => {
+                          let styleBooth =
+                            'bg-[#17281F] border-[#264A37] text-[#8EE3B1]';
+                          if (b.statusDenah === 'dipesan') {
+                            styleBooth =
+                              'bg-[#2C2316] border-[#523F22] text-[#E8C587]';
+                          } else if (
+                            b.statusDenah === 'terisi' ||
+                            b.statusDenah === 'ditutup'
+                          ) {
+                            styleBooth =
+                              'bg-[#1B1A18] border-[#262422] text-[#5C5750]';
+                          }
+
+                          return (
+                            <div
+                              key={b.id}
+                              className={`aspect-square rounded border flex flex-col items-center justify-center leading-none ${styleBooth}`}
+                            >
+                              <span className="text-[8px] font-bold">
+                                {b.code}
+                              </span>
+                              <span className="text-[6px] opacity-70 mt-0.5">
+                                {b.statusDenah === 'tersedia'
+                                  ? 'Kosong'
+                                  : b.statusDenah === 'dipesan'
+                                  ? 'Dipesan'
+                                  : 'Terisi'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Pintu Masuk */}
+                    <div className="w-28 mx-auto mt-3.5 py-0.5 rounded bg-[#1E1C19] border border-[#2C2A26] text-center text-[8px] font-semibold tracking-[0.14em] text-[#7D766D] uppercase">
+                      PINTU MASUK
                     </div>
-                  )}
+                  </Link>
+                ) : (
+                  <div className="block rounded-xl bg-[#131312] border border-[#262422] p-4">
+                    {/* Panggung */}
+                    <div className="w-36 mx-auto mb-3.5 py-1 rounded bg-[#23211E] border border-[#322F2A] text-center text-[9px] font-bold tracking-[0.18em] text-[#9D968C] uppercase">
+                      PANGGUNG
+                    </div>
 
-                  {/* Pintu Masuk */}
-                  <div className="w-28 mx-auto mt-3.5 py-0.5 rounded bg-[#1E1C19] border border-[#2C2A26] text-center text-[8px] font-semibold tracking-[0.14em] text-[#7D766D] uppercase">
-                    PINTU MASUK
+                    {/* Grid Booth */}
+                    {analisis.boothDenganStatus.length === 0 ? (
+                      <div className="py-8 text-center text-[11px] text-[#6E6860]">
+                        Belum ada booth di denah.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-8 gap-1.5">
+                        {analisis.boothDenganStatus.slice(0, 32).map((b) => {
+                          let styleBooth =
+                            'bg-[#17281F] border-[#264A37] text-[#8EE3B1]';
+                          if (b.statusDenah === 'dipesan') {
+                            styleBooth =
+                              'bg-[#2C2316] border-[#523F22] text-[#E8C587]';
+                          } else if (
+                            b.statusDenah === 'terisi' ||
+                            b.statusDenah === 'ditutup'
+                          ) {
+                            styleBooth =
+                              'bg-[#1B1A18] border-[#262422] text-[#5C5750]';
+                          }
+
+                          return (
+                            <div
+                              key={b.id}
+                              className={`aspect-square rounded border flex flex-col items-center justify-center leading-none ${styleBooth}`}
+                            >
+                              <span className="text-[8px] font-bold">
+                                {b.code}
+                              </span>
+                              <span className="text-[6px] opacity-70 mt-0.5">
+                                {b.statusDenah === 'tersedia'
+                                  ? 'Kosong'
+                                  : b.statusDenah === 'dipesan'
+                                  ? 'Dipesan'
+                                  : 'Terisi'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Pintu Masuk */}
+                    <div className="w-28 mx-auto mt-3.5 py-0.5 rounded bg-[#1E1C19] border border-[#2C2A26] text-center text-[8px] font-semibold tracking-[0.14em] text-[#7D766D] uppercase">
+                      PINTU MASUK
+                    </div>
                   </div>
-                </Link>
+                )}
               </section>
 
               {/* Kartu 2: Jadwal */}

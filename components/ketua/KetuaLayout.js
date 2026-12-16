@@ -6,7 +6,6 @@ import { createClient } from '@/lib/supabase/component';
 
 function formatRentangTanggalAcara(startStr, endStr) {
   if (!startStr) return 'jadwal belum diatur';
-  // Tambahkan T00:00:00 untuk kolom bertipe DATE (YYYY-MM-DD) agar tidak bergeser zona waktu
   const parseDate = (val) =>
     typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)
       ? new Date(`${val}T00:00:00`)
@@ -58,6 +57,15 @@ function getLabelSubInfoAcara(item) {
   return `${teksIzin} · ${rentang}`;
 }
 
+function getLabelPeranSwitcher(isKetua, canEditMap, canVerifyPayment) {
+  if (isKetua) return 'Kamu: Ketua Acara';
+  const daftarIzin = [];
+  if (canVerifyPayment) daftarIzin.push('verifikasi');
+  if (canEditMap) daftarIzin.push('denah');
+  if (daftarIzin.length === 0) return 'Kamu: Panitia';
+  return `Kamu: Panitia (${daftarIzin.join(' & ')})`;
+}
+
 export default function KetuaLayout({
   children,
   acara,
@@ -74,7 +82,6 @@ export default function KetuaLayout({
   const [petaTanggalEvents, setPetaTanggalEvents] = useState({});
   const dropdownRef = useRef(null);
 
-  // Ambil start_date & end_date dari tabel events jika props acaraSaya belum menyertakannya
   useEffect(() => {
     let aktif = true;
     const idsBelumAdaTanggal = (acaraSaya || [])
@@ -126,7 +133,7 @@ export default function KetuaLayout({
   const canEditMap = isKetua || Boolean(member?.can_edit_map);
   const canVerifyPayment = isKetua || Boolean(member?.can_verify_payment);
 
-  // Guard otomatis jika Panitia mengakses langsung URL yang tidak diizinkan
+  // Guard otomatis jika Panitia membuka langsung URL halaman yang bukan haknya
   useEffect(() => {
     if (!currentEventId || !member) return;
     const pathBersih = router.asPath.split('?')[0];
@@ -134,7 +141,9 @@ export default function KetuaLayout({
 
     const terlarangUntukPanitia =
       (!isKetua &&
-        (pathBersih === `${base}/panitia-izin` ||
+        (pathBersih === `${base}/acara-kontak` ||
+          pathBersih === `${base}/pengajuan` ||
+          pathBersih === `${base}/panitia-izin` ||
           pathBersih === `${base}/evaluasi`)) ||
       (!canEditMap && pathBersih === `${base}/denah`) ||
       (!canVerifyPayment && pathBersih === `${base}/pembayaran`);
@@ -162,7 +171,7 @@ export default function KetuaLayout({
       label: 'Acara & kontak',
       href: `/ketua/acara/${currentEventId}/acara-kontak`,
       ikon: 'acara',
-      visible: true,
+      visible: isKetua,
     },
     {
       label: 'Editor denah',
@@ -174,7 +183,7 @@ export default function KetuaLayout({
       label: 'Pengajuan',
       href: `/ketua/acara/${currentEventId}/pengajuan`,
       ikon: 'pengajuan',
-      visible: true,
+      visible: isKetua,
     },
     {
       label: 'Pembayaran',
@@ -280,8 +289,8 @@ export default function KetuaLayout({
                 <p className="text-sm font-semibold truncate">
                   {acara?.name || 'Pilih Acara'}
                 </p>
-                <p className="text-xs text-white/60 mt-0.5">
-                  Kamu: {isKetua ? 'Ketua Acara' : 'Panitia'}
+                <p className="text-xs text-white/60 mt-0.5 truncate">
+                  {getLabelPeranSwitcher(isKetua, canEditMap, canVerifyPayment)}
                 </p>
               </div>
               <span

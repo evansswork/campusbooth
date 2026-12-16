@@ -5,60 +5,85 @@ import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { Logo } from '../../../components/ketua/Icon';
 
-function formatTanggalPendek(tanggalStr) {
-  if (!tanggalStr) return '-';
-  const d = new Date(tanggalStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
 function formatRentangTanggal(startStr, endStr) {
   if (!startStr) return 'Tanggal belum diatur';
-  const s = new Date(startStr);
-  const e = endStr ? new Date(endStr) : s;
+  const parseDate = (val) =>
+    typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)
+      ? new Date(`${val}T00:00:00`)
+      : new Date(val);
+
+  const s = parseDate(startStr);
+  const e = endStr ? parseDate(endStr) : s;
   if (Number.isNaN(s.getTime())) return 'Tanggal belum diatur';
 
-  const hariS = s.toLocaleDateString('id-ID', { day: 'numeric' });
   const bulanS = s.toLocaleDateString('id-ID', { month: 'short' });
-  const tahunS = s.getFullYear();
-
-  const hariE = e.toLocaleDateString('id-ID', { day: 'numeric' });
   const bulanE = e.toLocaleDateString('id-ID', { month: 'short' });
   const tahunE = e.getFullYear();
 
-  if (startStr === endStr || !endStr) {
-    return `${hariS} ${bulanS} ${tahunS}`;
+  if (
+    s.getDate() === e.getDate() &&
+    s.getMonth() === e.getMonth() &&
+    s.getFullYear() === e.getFullYear()
+  ) {
+    return `${s.getDate()} ${bulanS} ${tahunE}`;
   }
-  if (bulanS === bulanE && tahunS === tahunE) {
-    return `${hariS}–${hariE} ${bulanE} ${tahunE}`;
+  if (bulanS === bulanE && s.getFullYear() === e.getFullYear()) {
+    return `${s.getDate()}–${e.getDate()} ${bulanE} ${tahunE}`;
   }
-  if (tahunS === tahunE) {
-    return `${hariS} ${bulanS} – ${hariE} ${bulanE} ${tahunE}`;
-  }
-  return `${hariS} ${bulanS} ${tahunS} – ${hariE} ${bulanE} ${tahunE}`;
+  return `${s.getDate()} ${bulanS} – ${e.getDate()} ${bulanE} ${tahunE}`;
 }
 
-function toDateInputValue(val) {
-  if (!val) return '';
-  return String(val).slice(0, 10);
+function badgeStatusAcara(status) {
+  switch (status) {
+    case 'published':
+      return {
+        teks: 'Terbit',
+        dot: 'bg-[#7ED9A4]',
+        wrap: 'bg-[#172B21] border-[#284B39] text-[#8EE0B0]',
+      };
+    case 'finished':
+      return {
+        teks: 'Selesai',
+        dot: 'bg-[#9D968C]',
+        wrap: 'bg-[#22201D] border-[#35322C] text-[#C4BDB2]',
+      };
+    case 'cancelled':
+      return {
+        teks: 'Dibatalkan',
+        dot: 'bg-[#E07A8C]',
+        wrap: 'bg-[#2D181D] border-[#542832] text-[#EB94A4]',
+      };
+    default:
+      return {
+        teks: 'Draf',
+        dot: 'bg-[#E5B869]',
+        wrap: 'bg-[#262218] border-[#423926] text-[#E8C587]',
+      };
+  }
 }
 
-function toDatetimeLocalValue(val) {
-  if (!val) return '';
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return String(val).slice(0, 16);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
+function labelPeranAnggota(item) {
+  if (item.role === 'ketua') {
+    return {
+      utama: 'Ketua Acara',
+      izin: 'Akses penuh',
+      wrap: 'bg-[#2A2318] border-[#4A3C26] text-[#E5D5BC]',
+    };
+  }
+
+  const daftarIzin = [];
+  if (item.can_verify_payment) daftarIzin.push('Verifikasi bayar');
+  if (item.can_edit_map) daftarIzin.push('Atur denah');
+
+  return {
+    utama: 'Panitia',
+    izin: daftarIzin.length > 0 ? daftarIzin.join(' · ') : 'Panitia acara',
+    wrap: 'bg-[#182236] border-[#2A3B5E] text-[#9AB8F5]',
+  };
 }
 
-function buatSlugUnik(nama) {
-  const dasar = (nama || 'acara')
+function buatSlug(nama) {
+  const dasar = (nama || 'acara-baru')
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9\s-]/g, '')
@@ -68,59 +93,6 @@ function buatSlugUnik(nama) {
   return `${dasar}-${akhiran}`;
 }
 
-function labelStatusAcara(status) {
-  switch (status) {
-    case 'published':
-      return {
-        teks: 'Terbit · pendaftaran buka',
-        dot: 'bg-[#7ED9A4]',
-        teksWarna: 'text-[#8EE0B0]',
-      };
-    case 'draft':
-      return {
-        teks: 'Draf · belum terbit',
-        dot: 'bg-[#E5B869]',
-        teksWarna: 'text-[#E8C587]',
-      };
-    case 'finished':
-      return {
-        teks: 'Selesai',
-        dot: 'bg-[#9D968C]',
-        teksWarna: 'text-[#B8B1A6]',
-      };
-    case 'cancelled':
-      return {
-        teks: 'Dibatalkan · refund berjalan',
-        dot: 'bg-[#E07A8C]',
-        teksWarna: 'text-[#EB94A4]',
-      };
-    default:
-      return {
-        teks: status || 'Draf',
-        dot: 'bg-[#9D968C]',
-        teksWarna: 'text-[#B8B1A6]',
-      };
-  }
-}
-
-const FORM_KOSONG = {
-  name: '',
-  location: '',
-  start_date: '',
-  end_date: '',
-  description: '',
-  registration_opens_at: '',
-  registration_closes_at: '',
-  payment_bank: '',
-  payment_account_no: '',
-  payment_account_name: '',
-  payment_instructions: '',
-  contact_name: '',
-  contact_whatsapp: '',
-  contact_email: '',
-  service_hours: '',
-};
-
 export async function getServerSideProps(context) {
   const auth = await requireUser(context);
   if (auth.redirect) return auth;
@@ -128,505 +100,439 @@ export async function getServerSideProps(context) {
   const { supabase, claims } = auth;
   const userId = claims.sub;
 
+  // 1. Ambil profil & daftar keanggotaan event_members secara terpisah agar aman dari kegagalan nested join
   const [{ data: profil }, { data: anggotaAcara }] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('*')
       .eq('id', userId)
       .single(),
     supabase
       .from('event_members')
-      .select(
-        `
-        role,
-        can_edit_map,
-        can_verify_payment,
-        events (*)
-      `
-      )
-      .eq('user_id', userId),
+      .select('id, event_id, role, can_edit_map, can_verify_payment, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }),
   ]);
 
-  const daftarAcaraRaw = (anggotaAcara || [])
-    .filter((m) => m.events)
-    .map((m) => ({
-      role: m.role,
-      can_edit_map: m.can_edit_map,
-      can_verify_payment: m.can_verify_payment,
-      ...m.events,
-    }));
+  const eventIds = [
+    ...new Set((anggotaAcara || []).map((m) => m.event_id).filter(Boolean)),
+  ];
 
-  const eventIds = daftarAcaraRaw.map((e) => e.id);
-
-  let ringkasanPerEvent = {};
+  // 2. Ambil detail acara berdasarkan daftar event_id
+  let eventsMap = new Map();
   if (eventIds.length > 0) {
-    const [{ data: semuaBooth }, { data: semuaApp }] = await Promise.all([
-      supabase.from('booths').select('id, event_id').in('event_id', eventIds),
-      supabase
-        .from('applications')
-        .select('id, event_id, status')
-        .in('event_id', eventIds),
-    ]);
+    const { data: daftarEvents } = await supabase
+      .from('events')
+      .select(
+        'id, name, slug, status, venue_name, start_date, end_date, created_at'
+      )
+      .in('id', eventIds);
 
-    eventIds.forEach((evId) => {
-      const totalBooth = (semuaBooth || []).filter(
-        (b) => b.event_id === evId
-      ).length;
-      const apps = (semuaApp || []).filter((a) => a.event_id === evId);
-      const boothTerisi = apps.filter((a) =>
-        ['awaiting_payment', 'payment_review', 'confirmed'].includes(a.status)
-      ).length;
-      const butuhAksi = apps.filter((a) =>
-        ['submitted', 'payment_review', 'awaiting_refund'].includes(a.status)
-      ).length;
-
-      ringkasanPerEvent[evId] = {
-        totalBooth,
-        boothTerisi,
-        butuhAksi,
-      };
+    (daftarEvents || []).forEach((ev) => {
+      eventsMap.set(ev.id, ev);
     });
   }
 
-  const urutanStatus = {
-    published: 1,
-    draft: 2,
-    cancelled: 3,
-    finished: 4,
-  };
+  const daftarAcara = (anggotaAcara || [])
+    .map((m) => {
+      const ev = eventsMap.get(m.event_id);
+      if (!ev) return null;
+      return {
+        memberId: m.id,
+        role: m.role,
+        can_edit_map: Boolean(m.can_edit_map),
+        can_verify_payment: Boolean(m.can_verify_payment),
+        acara: ev,
+      };
+    })
+    .filter(Boolean);
 
-  const daftarAcara = daftarAcaraRaw
-    .map((ev) => ({
-      ...ev,
-      statistik: ringkasanPerEvent[ev.id] || {
-        totalBooth: 0,
-        boothTerisi: 0,
-        butuhAksi: 0,
-      },
-    }))
-    .sort((a, b) => {
-      const sa = urutanStatus[a.status] || 9;
-      const sb = urutanStatus[b.status] || 9;
-      if (sa !== sb) return sa - sb;
-      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-    });
+  // Tentukan apakah akun ini punya wewenang Ketua untuk membuat acara baru
+  const pernahJadiKetua = daftarAcara.some((item) => item.role === 'ketua');
+  const profilKetua =
+    profil?.role === 'ketua' ||
+    profil?.is_ketua === true ||
+    profil?.can_create_event === true;
+  const bisaBuatAcara = Boolean(pernahJadiKetua || profilKetua);
 
   return {
     props: {
-      profil: profil || {
-        id: userId,
-        full_name: 'Ketua Acara',
+      profil: {
+        id: profil?.id || userId,
+        full_name: profil?.full_name || 'Pengguna',
+        phone_wa: profil?.phone_wa || '',
         email: claims.email || '',
       },
       daftarAcaraAwal: daftarAcara,
+      bisaBuatAcara,
     },
   };
 }
 
-export default function DaftarAcaraKetuaPage({
+export default function PortalSemuaAcaraPage({
   profil,
   daftarAcaraAwal = [],
+  bisaBuatAcara = false,
 }) {
   const router = useRouter();
   const [daftarAcara, setDaftarAcara] = useState(daftarAcaraAwal);
-
-  // modeWizard: 'baru' | 'edit' | null
-  const [modeWizard, setModeWizard] = useState(null);
-  const [acaraEdit, setAcaraEdit] = useState(null);
+  const [filterPeran, setFilterPeran] = useState('semua');
+  const [bukaModalBuat, setBukaModalBuat] = useState(false);
   const [langkahWizard, setLangkahWizard] = useState(1);
-  const [form, setForm] = useState(FORM_KOSONG);
   const [sedangMenyimpan, setSedangMenyimpan] = useState(false);
-  const [pesanWizard, setPesanWizard] = useState(null);
+  const [errorForm, setErrorForm] = useState('');
 
-  const jumlahAktif = useMemo(
-    () =>
-      daftarAcara.filter((a) => ['published', 'draft'].includes(a.status))
-        .length,
-    [daftarAcara]
-  );
+  const [form, setForm] = useState({
+    name: '',
+    venue_name: '',
+    description: '',
+    start_date: '',
+    end_date: '',
+    registration_opens_at: '',
+    registration_closes_at: '',
+    payment_bank: '',
+    payment_account_no: '',
+    payment_account_name: '',
+    contact_name: profil?.full_name || '',
+    contact_whatsapp: profil?.phone_wa || '',
+    contact_email: profil?.email || '',
+    service_hours: '08.00–17.00 WIB',
+    payment_instructions: '',
+  });
 
-  // Buka form kosong untuk membuat acara baru
-  function bukaModalBuatBaru() {
-    setModeWizard('baru');
-    setAcaraEdit(null);
-    setLangkahWizard(1);
-    setPesanWizard(null);
-    setForm(FORM_KOSONG);
+  function ubahField(key, value) {
+    setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  // Buka form untuk mengedit acara draf yang sudah ada
-  function bukaModalEditDraf(acara) {
-    setModeWizard('edit');
-    setAcaraEdit(acara);
-    setLangkahWizard(1);
-    setPesanWizard(null);
-    setForm({
-      name: acara.name || '',
-      location: acara.location || '',
-      start_date: toDateInputValue(acara.start_date),
-      end_date: toDateInputValue(acara.end_date),
-      description: acara.description || '',
-      registration_opens_at: toDatetimeLocalValue(acara.registration_opens_at),
-      registration_closes_at: toDatetimeLocalValue(acara.registration_closes_at),
-      payment_bank: acara.payment_bank || '',
-      payment_account_no: acara.payment_account_no || '',
-      payment_account_name: acara.payment_account_name || '',
-      payment_instructions: acara.payment_instructions || '',
-      contact_name: acara.contact_name || '',
-      contact_whatsapp: acara.contact_whatsapp || '',
-      contact_email: acara.contact_email || '',
-      service_hours: acara.service_hours || '',
-    });
-  }
-
-  function tutupWizard() {
-    setModeWizard(null);
-    setAcaraEdit(null);
-    setPesanWizard(null);
-  }
-
-  function ubahField(key, val) {
-    setForm((prev) => ({ ...prev, [key]: val }));
-  }
-
-  async function handleSimpanAcara(lanjutKeDenah = false) {
-    if (!form.name.trim() || !form.location.trim()) {
-      setLangkahWizard(1);
-      setPesanWizard('Nama acara dan lokasi wajib diisi.');
-      return;
+  const daftarTerfilter = useMemo(() => {
+    if (filterPeran === 'ketua') {
+      return daftarAcara.filter((item) => item.role === 'ketua');
     }
-
-    if (!form.start_date || !form.end_date) {
-      setLangkahWizard(1);
-      setPesanWizard('Tanggal mulai dan tanggal selesai acara wajib diisi.');
-      return;
+    if (filterPeran === 'panitia') {
+      return daftarAcara.filter((item) => item.role !== 'ketua');
     }
-
-    if (new Date(form.end_date) < new Date(form.start_date)) {
-      setLangkahWizard(1);
-      setPesanWizard(
-        'Tanggal selesai acara tidak boleh lebih awal dari tanggal mulai.'
-      );
-      return;
+    if (filterPeran === 'draf') {
+      return daftarAcara.filter((item) => item.acara.status === 'draft');
     }
-
-    if (!form.registration_opens_at || !form.registration_closes_at) {
-      setLangkahWizard(2);
-      setPesanWizard(
-        'Tanggal pendaftaran dibuka dan ditutup wajib diisi.'
-      );
-      return;
-    }
-
-    if (
-      new Date(form.registration_closes_at) <=
-      new Date(form.registration_opens_at)
-    ) {
-      setLangkahWizard(2);
-      setPesanWizard(
-        'Waktu pendaftaran ditutup harus lebih akhir dari waktu dibuka.'
-      );
-      return;
-    }
-
-    setSedangMenyimpan(true);
-    setPesanWizard(null);
-
-    try {
-      const supabase = createClient();
-
-      const payloadDasar = {
-        name: form.name.trim(),
-        location: form.location.trim(),
-        start_date: form.start_date,
-        end_date: form.end_date,
-        description: form.description.trim() || null,
-        registration_opens_at: new Date(
-          form.registration_opens_at
-        ).toISOString(),
-        registration_closes_at: new Date(
-          form.registration_closes_at
-        ).toISOString(),
-        payment_bank: form.payment_bank.trim() || null,
-        payment_account_no: form.payment_account_no.trim() || null,
-        payment_account_name: form.payment_account_name.trim() || null,
-        payment_instructions: form.payment_instructions.trim() || null,
-        contact_name: form.contact_name.trim() || null,
-        contact_whatsapp: form.contact_whatsapp.trim() || null,
-        contact_email: form.contact_email.trim() || null,
-        service_hours: form.service_hours.trim() || null,
-      };
-
-      if (modeWizard === 'baru') {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        const userId = user?.id || profil?.id;
-
-        const { data: acaraBaru, error: errInsert } = await supabase
-          .from('events')
-          .insert({
-            ...payloadDasar,
-            slug: buatSlugUnik(form.name),
-            status: 'draft',
-            created_by: userId,
-          })
-          .select('*')
-          .single();
-
-        if (errInsert) throw errInsert;
-
-        // Daftarkan pembuat acara sebagai Ketua Acara di event_members
-        const { error: errMember } = await supabase
-          .from('event_members')
-          .insert({
-            event_id: acaraBaru.id,
-            user_id: userId,
-            role: 'ketua',
-            can_edit_map: true,
-            can_verify_payment: true,
-            added_by: userId,
-          });
-
-        if (errMember) throw errMember;
-
-        const itemBaru = {
-          ...acaraBaru,
-          role: 'ketua',
-          can_edit_map: true,
-          can_verify_payment: true,
-          statistik: {
-            totalBooth: 0,
-            boothTerisi: 0,
-            butuhAksi: 0,
-          },
-        };
-
-        setDaftarAcara((prev) => [itemBaru, ...prev]);
-
-        if (lanjutKeDenah) {
-          router.push(`/ketua/acara/${acaraBaru.slug || acaraBaru.id}/denah`);
-        } else {
-          tutupWizard();
-        }
-      } else if (modeWizard === 'edit' && acaraEdit) {
-        const { data: updated, error: errUpdate } = await supabase
-          .from('events')
-          .update(payloadDasar)
-          .eq('id', acaraEdit.id)
-          .select('*')
-          .single();
-
-        if (errUpdate) throw errUpdate;
-
-        setDaftarAcara((prev) =>
-          prev.map((item) =>
-            item.id === acaraEdit.id ? { ...item, ...updated } : item
-          )
-        );
-
-        if (lanjutKeDenah) {
-          const targetSlug = updated?.slug || acaraEdit.slug || acaraEdit.id;
-          router.push(`/ketua/acara/${targetSlug}/denah`);
-        } else {
-          tutupWizard();
-        }
-      }
-    } catch (err) {
-      setPesanWizard(err.message || 'Gagal menyimpan data acara.');
-    } finally {
-      setSedangMenyimpan(false);
-    }
-  }
+    return daftarAcara;
+  }, [daftarAcara, filterPeran]);
 
   async function handleKeluar() {
     const supabase = createClient();
     await supabase.auth.signOut();
-    router.push('/masuk');
+    router.push('/');
+  }
+
+  async function handleSimpanAcara(lanjutKeDenah) {
+    if (!bisaBuatAcara) return;
+    setErrorForm('');
+    if (!form.name.trim() || !form.start_date) {
+      setErrorForm('Nama acara dan tanggal mulai wajib diisi.');
+      setLangkahWizard(1);
+      return;
+    }
+
+    setSedangMenyimpan(true);
+    try {
+      const supabase = createClient();
+      const slugBaru = buatSlug(form.name);
+
+      const payloadAcara = {
+        name: form.name.trim(),
+        slug: slugBaru,
+        venue_name: form.venue_name.trim() || null,
+        description: form.description.trim() || null,
+        start_date: form.start_date,
+        end_date: form.end_date || form.start_date,
+        registration_opens_at: form.registration_opens_at || null,
+        registration_closes_at: form.registration_closes_at || null,
+        payment_bank: form.payment_bank.trim() || null,
+        payment_account_no: form.payment_account_no.trim() || null,
+        payment_account_name: form.payment_account_name.trim() || null,
+        contact_name: form.contact_name.trim() || null,
+        contact_whatsapp: form.contact_whatsapp.trim() || null,
+        contact_email: form.contact_email.trim() || null,
+        service_hours: form.service_hours.trim() || null,
+        payment_instructions: form.payment_instructions.trim() || null,
+        status: 'draft',
+        created_by: profil.id,
+      };
+
+      const { data: acaraBaru, error: errAcara } = await supabase
+        .from('events')
+        .insert(payloadAcara)
+        .select('*')
+        .single();
+
+      if (errAcara) throw errAcara;
+
+      const { data: memberBaru, error: errMember } = await supabase
+        .from('event_members')
+        .insert({
+          event_id: acaraBaru.id,
+          user_id: profil.id,
+          role: 'ketua',
+          can_edit_map: true,
+          can_verify_payment: true,
+        })
+        .select('*')
+        .single();
+
+      if (errMember) throw errMember;
+
+      const targetSlug = acaraBaru.slug || acaraBaru.id;
+      if (lanjutKeDenah) {
+        router.push(`/ketua/acara/${targetSlug}/denah`);
+        return;
+      }
+
+      setDaftarAcara((prev) => [
+        {
+          memberId: memberBaru.id,
+          role: 'ketua',
+          can_edit_map: true,
+          can_verify_payment: true,
+          acara: acaraBaru,
+        },
+        ...prev,
+      ]);
+      setBukaModalBuat(false);
+      setLangkahWizard(1);
+    } catch (err) {
+      setErrorForm(err.message || 'Gagal menyimpan draf acara.');
+    } finally {
+      setSedangMenyimpan(false);
+    }
   }
 
   return (
     <div
       style={{
         background:
-          'radial-gradient(28% 24% at 0% 100%, rgba(201, 169, 122, 0.06) 0%, rgba(201, 169, 122, 0) 100%), radial-gradient(35% 30% at 100% 0%, rgba(229, 213, 188, 0.08) 0%, rgba(229, 213, 188, 0) 100%), #131312',
+          'radial-gradient(30% 25% at 100% 0%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0) 100%), #131312',
       }}
-      className="min-h-screen text-[#F3EFEA] flex flex-col"
+      className="min-h-screen text-[#F3EFEA]"
     >
       {/* Top Navbar */}
-      <header className="w-full border-b border-[#24221F] px-6 md:px-10 h-16 flex items-center justify-between">
-        <Link href="/ketua/acara" className="flex items-center gap-3">
-          <Logo />
-          <span className="text-xs font-bold tracking-[0.18em] text-[#E5D5BC]">
-            CAMPUSBOOTH
-          </span>
-        </Link>
+      <header className="border-b border-[#24221F] bg-[#141312]/90 backdrop-blur sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              className="flex items-center gap-2.5 text-[#F7F4EF] font-extrabold tracking-wider text-xs"
+            >
+              <Logo size={22} />
+              <span>CAMPUSBOOTH</span>
+            </Link>
+            <span className="text-[#3C3832]">/</span>
+            <span className="text-xs text-[#9D968C]">Ruang Kerja Panitia</span>
+          </div>
 
-        <div className="flex items-center gap-4 text-xs">
-          <span className="text-[#8C857B] hidden sm:inline">
-            {profil?.email}
-          </span>
-          <button
-            type="button"
-            onClick={handleKeluar}
-            className="px-3.5 py-2 rounded-xl bg-[#1C1B18] border border-[#2C2A26] text-[#D6D0C7] hover:text-white hover:border-[#46423B] transition"
-          >
-            Keluar
-          </button>
+          <div className="flex items-center gap-4 text-xs">
+            <Link
+              href="/tenant/pengajuan"
+              className="text-[#B8B1A6] hover:text-white transition"
+            >
+              Pengajuan Saya
+            </Link>
+            <span className="text-[#3C3832]">|</span>
+            <span className="font-semibold text-[#E8E3DA] hidden sm:inline">
+              {profil?.full_name}
+            </span>
+            <button
+              type="button"
+              onClick={handleKeluar}
+              className="text-[#9D968C] hover:text-white transition"
+            >
+              Keluar
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 w-full max-w-[1180px] mx-auto px-6 md:px-10 py-10 space-y-7">
-        {/* Header + Tombol Buat Acara Baru */}
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="space-y-1.5">
+      {/* Konten Utama */}
+      <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
+        {/* Header Portal */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-2">
             <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
               <span>PORTAL PANITIA · {profil?.full_name}</span>
               <span className="w-7 h-[1px] bg-[#463F35]" />
             </div>
-            <h1 className="text-3xl md:text-[34px] font-extrabold tracking-tight text-[#F7F4EF]">
-              Acara saya
+            <h1 className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
+              {bisaBuatAcara ? 'Semua acara & draf baru' : 'Daftar acara terdaftar'}
             </h1>
             <p className="text-xs text-[#8C857B]">
-              {daftarAcara.length} acara terdaftar · {jumlahAktif} aktif
+              {bisaBuatAcara
+                ? 'Pilih acara untuk membuka ruang kerja sesuai peranmu, atau buat draf acara baru sebagai Ketua.'
+                : 'Pilih acara tempat kamu terdaftar sebagai panitia untuk membuka ruang kerjamu.'}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={bukaModalBuatBaru}
-            className="px-4 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
-          >
-            + Buat acara baru
-          </button>
-        </div>
-
-        {/* Grid Kartu Daftar Acara */}
-        {daftarAcara.length === 0 ? (
-          <div className="rounded-2xl bg-[#181715] border border-[#2A2825] p-12 text-center space-y-4">
-            <div className="space-y-1">
-              <p className="text-sm font-bold text-[#F5F2EC]">
-                Belum ada acara yang dibuat
-              </p>
-              <p className="text-xs text-[#8C857B]">
-                Mulai buat acara baru untuk menyiapkan denah booth dan membuka
-                pendaftaran tenant.
-              </p>
-            </div>
+          {/* Tombol Buat Acara Baru hanya muncul untuk Ketua */}
+          {bisaBuatAcara && (
             <button
               type="button"
-              onClick={bukaModalBuatBaru}
-              className="px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
+              onClick={() => {
+                setErrorForm('');
+                setLangkahWizard(1);
+                setBukaModalBuat(true);
+              }}
+              className="px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition shrink-0"
             >
               + Buat acara baru
             </button>
+          )}
+        </div>
+
+        {/* Filter Peran & Status (hanya ditampilkan jika punya lebih dari 1 acara atau adalah Ketua) */}
+        {(daftarAcara.length > 0 || bisaBuatAcara) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'semua', label: `Semua (${daftarAcara.length})` },
+              ...(bisaBuatAcara
+                ? [
+                    {
+                      id: 'ketua',
+                      label: `Ketua (${
+                        daftarAcara.filter((i) => i.role === 'ketua').length
+                      })`,
+                    },
+                  ]
+                : []),
+              {
+                id: 'panitia',
+                label: `Panitia (${
+                  daftarAcara.filter((i) => i.role !== 'ketua').length
+                })`,
+              },
+              ...(bisaBuatAcara
+                ? [
+                    {
+                      id: 'draf',
+                      label: `Draf (${
+                        daftarAcara.filter((i) => i.acara.status === 'draft')
+                          .length
+                      })`,
+                    },
+                  ]
+                : []),
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilterPeran(tab.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
+                  filterPeran === tab.id
+                    ? 'bg-[#E5D5BC] text-[#171614] border-[#E5D5BC]'
+                    : 'bg-[#181715] text-[#9D968C] border-[#2A2825] hover:border-[#423E38]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Grid Daftar Acara */}
+        {daftarTerfilter.length === 0 ? (
+          <div className="rounded-2xl bg-[#181715] border border-[#2A2825] p-12 text-center space-y-4">
+            <p className="text-sm font-bold text-[#F5F2EC]">
+              {bisaBuatAcara
+                ? 'Belum ada acara pada kategori ini'
+                : 'Kamu belum terdaftar di acara mana pun'}
+            </p>
+            <p className="text-xs text-[#8C857B] max-w-md mx-auto leading-relaxed">
+              {bisaBuatAcara
+                ? 'Belum ada acara yang sesuai filter ini. Mulai dengan membuat draf acara baru sebagai Ketua.'
+                : 'Akses ruang kerja panitia hanya terbuka untuk acara tempat kamu diundang. Hubungi Ketua Acara untuk ditambahkan sebagai panitia, atau ajukan booth sebagai tenant di halaman beranda.'}
+            </p>
+            {bisaBuatAcara ? (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorForm('');
+                    setLangkahWizard(1);
+                    setBukaModalBuat(true);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
+                >
+                  + Buat acara baru
+                </button>
+              </div>
+            ) : (
+              <div>
+                <Link
+                  href="/"
+                  className="inline-block px-5 py-2.5 rounded-xl bg-[#252320] border border-[#34312D] hover:bg-[#2F2D29] text-xs font-bold text-[#F5F2EC] transition"
+                >
+                  Lihat daftar acara publik
+                </Link>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {daftarAcara.map((item) => {
-              const badge = labelStatusAcara(item.status);
-              const targetSlug = item.slug || item.id;
-              const isKetuaAcara = item.role === 'ketua';
+            {daftarTerfilter.map((item) => {
+              const { acara } = item;
+              const statusBadge = badgeStatusAcara(acara.status);
+              const peranBadge = labelPeranAnggota(item);
+              const targetSlug = acara.slug || acara.id;
 
               return (
                 <div
-                  key={item.id}
-                  className="rounded-2xl bg-[#181715] border border-[#2A2825] hover:border-[#3E3A34] p-6 flex flex-col justify-between space-y-6 transition"
+                  key={item.memberId}
+                  className="rounded-2xl bg-[#181715] border border-[#2A2825] hover:border-[#3F3B35] p-5 flex flex-col justify-between space-y-5 transition"
                 >
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`inline-flex items-center gap-2 text-[11px] font-semibold ${badge.teksWarna}`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${statusBadge.wrap}`}
                       >
                         <span
-                          className={`w-1.5 h-1.5 rounded-full ${badge.dot}`}
+                          className={`w-1.5 h-1.5 rounded-full ${statusBadge.dot}`}
                         />
-                        {badge.teks}
+                        {statusBadge.teks}
                       </span>
 
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#22201D] border border-[#322F2A] text-[10px] font-semibold text-[#B8B1A6]">
-                        {isKetuaAcara ? 'Ketua Acara' : 'Panitia'}
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${peranBadge.wrap}`}
+                      >
+                        {peranBadge.utama}
                       </span>
                     </div>
 
-                    <div className="space-y-1">
+                    <div>
                       <h2 className="text-lg font-extrabold text-[#F7F4EF] leading-snug">
-                        {item.name}
+                        {acara.name}
                       </h2>
-                      <p className="text-xs text-[#8C857B]">
-                        {item.location || 'Lokasi belum diisi'} ·{' '}
-                        {formatRentangTanggal(item.start_date, item.end_date)}
+                      <p className="text-xs text-[#8C857B] mt-1">
+                        {formatRentangTanggal(acara.start_date, acara.end_date)}
+                        {acara.venue_name ? ` · ${acara.venue_name}` : ''}
                       </p>
                     </div>
+
+                    <p className="text-[11px] text-[#9D968C]">
+                      Izinmu:{' '}
+                      <span className="text-[#D6D0C7]">{peranBadge.izin}</span>
+                    </p>
                   </div>
 
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#24221F] text-xs">
-                      {item.status === 'draft' ? (
-                        <>
-                          <div>
-                            <p className="text-[11px] text-[#7D766D]">Denah</p>
-                            <p className="font-bold text-[#E8C587] mt-0.5">
-                              {item.map_image_path
-                                ? `${item.statistik.totalBooth} booth`
-                                : 'Belum diunggah'}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[11px] text-[#7D766D]">
-                              Dibuat
-                            </p>
-                            <p className="font-bold text-[#F5F2EC] mt-0.5">
-                              {formatTanggalPendek(item.created_at)}
-                            </p>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div>
-                            <p className="text-[11px] text-[#7D766D]">
-                              Booth terisi
-                            </p>
-                            <p className="font-bold text-[#F5F2EC] mt-0.5">
-                              {item.statistik.boothTerisi} /{' '}
-                              {item.statistik.totalBooth}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[11px] text-[#7D766D]">
-                              Butuh aksi
-                            </p>
-                            <p className="font-bold text-[#F5F2EC] mt-0.5">
-                              {item.statistik.butuhAksi}
-                            </p>
-                          </div>
-                        </>
-                      )}
-                    </div>
+                  <div className="pt-3 border-t border-[#24221F] flex items-center justify-between gap-3">
+                    <Link
+                      href={`/acara/${targetSlug}`}
+                      className="text-xs text-[#8C857B] hover:text-[#E8E3DA] transition"
+                    >
+                      Halaman publik
+                    </Link>
 
-                    <div className="flex items-center gap-2">
-                      {item.status === 'draft' && isKetuaAcara && (
-                        <button
-                          type="button"
-                          onClick={() => bukaModalEditDraf(item)}
-                          className="flex-1 py-2.5 px-3 rounded-xl bg-[#25221C] border border-[#3B352A] text-xs font-semibold text-[#E5D5BC] hover:bg-[#2F2B23] transition"
-                        >
-                          Edit draf
-                        </button>
-                      )}
-
-                      <Link
-                        href={`/ketua/acara/${targetSlug}`}
-                        className={`${
-                          item.status === 'draft' && isKetuaAcara
-                            ? 'flex-1'
-                            : 'w-full'
-                        } py-2.5 px-3 rounded-xl bg-[#1F1E1B] border border-[#2E2C28] hover:border-[#4A463F] text-center text-xs font-bold text-[#F5F2EC] transition`}
-                      >
-                        Buka ruang kerja →
-                      </Link>
-                    </div>
+                    <Link
+                      href={`/ketua/acara/${targetSlug}`}
+                      className="px-4 py-2 rounded-xl bg-[#252320] border border-[#34312D] hover:bg-[#2F2D29] text-xs font-bold text-[#F5F2EC] transition"
+                    >
+                      Buka ruang kerja →
+                    </Link>
                   </div>
                 </div>
               );
@@ -635,74 +541,31 @@ export default function DaftarAcaraKetuaPage({
         )}
       </main>
 
-      {/* =================================================================== */}
-      {/* MODAL WIZARD: BUAT ACARA BARU / EDIT DRAF                           */}
-      {/* =================================================================== */}
-      {modeWizard && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-lg rounded-2xl bg-[#1B1A18] border border-[#302D28] p-6 md:p-7 space-y-5 shadow-2xl my-auto">
+      {/* Modal Wizard Buat Acara Baru (Hanya untuk Ketua) */}
+      {bisaBuatAcara && bukaModalBuat && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-[#181715] border border-[#2E2C28] p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h2 className="text-xl font-extrabold text-[#F7F4EF]">
-                {modeWizard === 'baru' ? 'Buat acara baru' : 'Edit draf acara'}
-              </h2>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-widest text-[#C9A97A]">
+                  Langkah {langkahWizard} dari 3
+                </p>
+                <h2 className="text-lg font-extrabold text-[#F7F4EF]">
+                  Buat draf acara baru
+                </h2>
+              </div>
               <button
                 type="button"
-                onClick={tutupWizard}
-                className="text-xs text-[#8C857B] hover:text-[#F5F2EC]"
+                onClick={() => setBukaModalBuat(false)}
+                className="text-xs text-[#8C857B] hover:text-white px-2 py-1"
               >
-                ✕ Tutup
+                Tutup ✕
               </button>
             </div>
 
-            {/* Stepper 3 Tahap */}
-            <div className="flex items-center justify-between gap-2 text-xs pb-1">
-              {[
-                { num: 1, label: 'Info dasar' },
-                { num: 2, label: 'Periode & bayar' },
-                { num: 3, label: 'Kontak & instruksi' },
-              ].map((step, idx) => {
-                const aktif = langkahWizard === step.num;
-                const selesai = langkahWizard > step.num;
-                return (
-                  <div
-                    key={step.num}
-                    className="flex items-center gap-2 flex-1 last:flex-none"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setLangkahWizard(step.num)}
-                      className="flex items-center gap-2 text-left"
-                    >
-                      <span
-                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold ${
-                          aktif
-                            ? 'bg-[#E5D5BC] text-[#171614]'
-                            : selesai
-                            ? 'bg-[#7ED9A4] text-[#13241B]'
-                            : 'bg-[#262420] text-[#8C857B]'
-                        }`}
-                      >
-                        {step.num}
-                      </span>
-                      <span
-                        className={`font-semibold whitespace-nowrap ${
-                          aktif ? 'text-[#F5F2EC]' : 'text-[#7D766D]'
-                        }`}
-                      >
-                        {step.label}
-                      </span>
-                    </button>
-                    {idx < 2 && (
-                      <div className="h-[1px] bg-[#2D2A25] flex-1 min-w-[16px]" />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {pesanWizard && (
+            {errorForm && (
               <div className="p-3 rounded-xl bg-[#2A1717] border border-[#612828] text-xs text-[#F5B7B7]">
-                {pesanWizard}
+                {errorForm}
               </div>
             )}
 
@@ -717,25 +580,25 @@ export default function DaftarAcaraKetuaPage({
                     type="text"
                     value={form.name}
                     onChange={(e) => ubahField('name', e.target.value)}
-                    placeholder="Masukkan nama acara"
-                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
+                    placeholder="Masukkan nama acara (mis. Bazar Kampus 2027)"
+                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="font-semibold text-[#D6D0C7]">
-                    Lokasi *
+                    Lokasi / venue acara
                   </label>
                   <input
                     type="text"
-                    value={form.location}
-                    onChange={(e) => ubahField('location', e.target.value)}
-                    placeholder="Masukkan lokasi pelaksanaan acara"
-                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
+                    value={form.venue_name}
+                    onChange={(e) => ubahField('venue_name', e.target.value)}
+                    placeholder="Masukkan nama gedung atau lapangan"
+                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA]"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <label className="font-semibold text-[#D6D0C7]">
                       Tanggal mulai *
@@ -749,7 +612,7 @@ export default function DaftarAcaraKetuaPage({
                   </div>
                   <div className="space-y-1.5">
                     <label className="font-semibold text-[#D6D0C7]">
-                      Tanggal selesai *
+                      Tanggal selesai
                     </label>
                     <input
                       type="date"
@@ -768,15 +631,10 @@ export default function DaftarAcaraKetuaPage({
                     rows={3}
                     value={form.description}
                     onChange={(e) => ubahField('description', e.target.value)}
-                    placeholder="Masukkan deskripsi singkat acara dan target pengunjung"
-                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA] focus:outline-none focus:border-[#E5D5BC]"
+                    placeholder="Jelaskan konsep acara dan target pengunjung"
+                    className="w-full rounded-xl bg-[#131312] border border-[#2C2A26] px-3.5 py-2.5 text-[#F3EFEA]"
                   />
                 </div>
-
-                <p className="text-[11px] text-[#7D766D]">
-                  Acara tersimpan sebagai Draf. Denah dan pengajuan dibuka
-                  setelah kamu menerbitkannya.
-                </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
@@ -1006,4 +864,4 @@ export default function DaftarAcaraKetuaPage({
       )}
     </div>
   );
-}
+} 
