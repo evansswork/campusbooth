@@ -151,7 +151,7 @@ export default function HeroBeranda({ acara, acaraUtama, statUtama, boothSorot, 
 
   return (
     <section className="relative isolate overflow-hidden border-b border-line">
-      {/* ---------- Latar: cahaya bergerak, grid halus, wordmark BAZAR ---------- */}
+      {/* ---------- Latar: cahaya bergerak & grid halus ---------- */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
         <div className="cb-glow absolute -top-48 right-[-12%] h-[560px] w-[560px] rounded-full bg-[radial-gradient(circle,rgba(229,213,188,0.16),transparent_65%)]" />
         <div
@@ -159,9 +159,6 @@ export default function HeroBeranda({ acara, acaraUtama, statUtama, boothSorot, 
           style={{ animationDelay: '-7s' }}
         />
         <div className="absolute inset-0 [background-image:linear-gradient(to_right,rgba(46,43,39,0.45)_1px,transparent_1px),linear-gradient(to_bottom,rgba(46,43,39,0.45)_1px,transparent_1px)] [background-size:56px_56px] [mask-image:radial-gradient(ellipse_70%_60%_at_65%_40%,black,transparent)]" />
-        <div className="absolute inset-x-0 -bottom-[0.18em] text-center font-display text-[26vw] leading-none font-extrabold tracking-[-0.05em] text-transparent select-none [-webkit-text-stroke:1px_rgba(229,213,188,0.09)] xl:text-[320px]">
-          BAZAR
-        </div>
       </div>
 
       <div className="mx-auto grid max-w-[1280px] items-center gap-10 px-4 pt-10 pb-16 sm:px-6 sm:pt-14 lg:grid-cols-12 lg:gap-8 lg:px-8 lg:pt-18 lg:pb-24">
@@ -300,3 +297,4 @@ export default function HeroBeranda({ acara, acaraUtama, statUtama, boothSorot, 
     </section>
   )
 }
+
