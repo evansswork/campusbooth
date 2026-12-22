@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
@@ -535,6 +536,14 @@ export default function SetelahAcaraPage({
         className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
       >
         <div className="max-w-[1320px] mx-auto space-y-6">
+          <Link
+            href="/ketua"
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
+          >
+            <span>←</span>
+            <span>Kembali ke Daftar Acara &amp; Draf</span>
+          </Link>
+
           {/* Header Halaman + Toggle Tampilan + Progress Pill */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1.5">

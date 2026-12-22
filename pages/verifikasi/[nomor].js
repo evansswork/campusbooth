@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import Layout from '@/components/Layout'
 import { Alert, Badge, ButtonLink, Icon, StatusBadge } from '@/components/ui'
 import { createClient } from '@/lib/supabase/server'
@@ -63,6 +64,13 @@ export default function VerifikasiSurat({ nomor, surat, eventSlug, galat }) {
   return (
     <Layout title="Verifikasi surat" lebar="max-w-2xl">
       <div className="py-4">
+        <Link
+          href="/verifikasi"
+          className="mb-4 inline-flex items-center gap-2 text-xs font-semibold text-ink-2 hover:text-primary sm:text-sm"
+        >
+          <Icon name="back" size={15} />
+          <span>Kembali ke Cek surat</span>
+        </Link>
         <p className="mb-4 text-center font-mono text-xs text-muted">
           verifikasi/{surat?.reservation_number || nomor}
         </p>

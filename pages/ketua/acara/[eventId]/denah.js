@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
@@ -1093,6 +1094,13 @@ export default function DenahPage({
         <div className="max-w-[1320px] mx-auto space-y-5">
           {!urlGambar ? (
             <div className="space-y-6">
+              <Link
+                href="/ketua"
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
+              >
+                <span>←</span>
+                <span>Kembali ke Daftar Acara &amp; Draf</span>
+              </Link>
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
                   <span>
@@ -1446,6 +1454,13 @@ export default function DenahPage({
 
               {tabAktif === 'denah' ? (
                 <>
+                  <Link
+                    href="/ketua"
+                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
+                  >
+                    <span>←</span>
+                    <span>Kembali ke Daftar Acara &amp; Draf</span>
+                  </Link>
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
                       <span>

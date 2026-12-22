@@ -200,7 +200,7 @@ export default function SuperadminAcaraPage({ profil, events }) {
                       {ev.status !== 'draft' ? (
                         <Link
                           href={`/acara/${ev.slug || ev.id}`}
-                          className="px-3 py-1.5 text-[12px] font-medium bg-[#2A2825] hover:bg-[#383530] text-[#EFE5D1] rounded-lg transition"
+                          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
                         >
                           Lihat publik
                         </Link>

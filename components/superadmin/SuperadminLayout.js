@@ -12,7 +12,7 @@ export default function SuperadminLayout({
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    router.push('/login');
+    router.push('/masuk');
   };
 
   const inisial = (profil?.full_name || 'AK')
@@ -102,7 +102,14 @@ export default function SuperadminLayout({
         </div>
 
         {/* Profile Footer */}
-        <div className="p-4 border-t border-[#262522]">
+        <div className="p-4 border-t border-[#262522] space-y-3">
+          <Link
+            href="/"
+            className="inline-flex w-full items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
+          >
+            <span>←</span>
+            <span>Kembali ke beranda publik</span>
+          </Link>
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-full bg-[#3A3834] text-[#F2EEE6] flex items-center justify-center text-xs font-bold shrink-0">
               {inisial}
@@ -121,7 +128,7 @@ export default function SuperadminLayout({
             <button
               type="button"
               onClick={handleLogout}
-              className="text-[12.5px] text-[#BDB7AC] hover:text-[#F2EEE6] transition shrink-0"
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#6B2A2A] text-[13px] font-medium text-[#EFE5D1] hover:text-[#F5B7B7] transition shrink-0"
             >
               Keluar
             </button>

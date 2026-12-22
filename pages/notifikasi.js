@@ -101,7 +101,15 @@ export default function HalamanNotifikasi({ notifs, serverNow }) {
 
   return (
     <Layout title="Notifikasi" lebar="max-w-3xl">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <Link
+        href="/pengajuan"
+        className="inline-flex items-center gap-2 text-xs font-semibold text-ink-2 hover:text-primary sm:text-sm"
+      >
+        <Icon name="back" size={15} />
+        <span>Kembali ke Pengajuan Saya</span>
+      </Link>
+
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
         <div>
           <Eyebrow>Kotak Masuk</Eyebrow>
           <h1 className="mt-2 font-display text-3xl font-extrabold text-ink sm:text-4xl">

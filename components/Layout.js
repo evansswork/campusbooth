@@ -182,7 +182,7 @@ export default function Layout({
                 {/* Tautan Dashboard acara bila punya peran pengelola (D25) */}
                 {punyaPeranPengelola && (
                   <Link
-                    href={isSuperadmin ? '/admin' : '/ketua'}
+                    href={isSuperadmin ? '/superadmin/akun' : '/ketua'}
                     className="hidden items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-ink-2 transition hover:bg-surface hover:text-ink lg:inline-flex"
                   >
                     <Icon name="grid" size={16} />
@@ -190,19 +190,21 @@ export default function Layout({
                   </Link>
                 )}
 
-                {/* Pengajuan Saya */}
-                <Link
-                  href="/pengajuan"
-                  className={`inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-medium transition sm:px-3 ${
-                    router.pathname.startsWith('/pengajuan')
-                      ? 'bg-surface text-primary'
-                      : 'text-ink-2 hover:bg-surface hover:text-ink'
-                  }`}
-                  aria-label="Pengajuan Saya"
-                >
-                  <Icon name="file" size={17} />
-                  <span className="hidden sm:inline">Pengajuan Saya</span>
-                </Link>
+                {/* Pengajuan Saya (khusus Tenant biasa) */}
+                {!punyaPeranPengelola && (
+                  <Link
+                    href="/pengajuan"
+                    className={`inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-medium transition sm:px-3 ${
+                      router.pathname.startsWith('/pengajuan')
+                        ? 'bg-surface text-primary'
+                        : 'text-ink-2 hover:bg-surface hover:text-ink'
+                    }`}
+                    aria-label="Pengajuan Saya"
+                  >
+                    <Icon name="file" size={17} />
+                    <span className="hidden sm:inline">Pengajuan Saya</span>
+                  </Link>
+                )}
 
                 {/* Lonceng Notifikasi + Popover (D21) */}
                 <div className="relative" ref={notifRef}>
@@ -342,7 +344,7 @@ export default function Layout({
 
                         {isSuperadmin && (
                           <Link
-                            href="/admin"
+                            href="/superadmin/akun"
                             className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-surface-2"
                           >
                             <span className="flex items-center gap-2.5">
@@ -360,7 +362,7 @@ export default function Layout({
                           return (
                             <Link
                               key={`${m.event_id}-${m.role}`}
-                              href={ev.status !== 'draft' ? `/acara/${ev.slug}` : '/ketua'}
+                              href={`/ketua/acara/${ev.slug || ev.id}`}
                               className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-surface-2"
                             >
                               <span className="flex min-w-0 items-center gap-2.5">
@@ -372,16 +374,18 @@ export default function Layout({
                           )
                         })}
 
-                        <Link
-                          href="/pengajuan"
-                          className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-surface-2"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Icon name="file" size={15} className="text-ink-2" />
-                            <span>Pengajuan Saya</span>
-                          </span>
-                          <Badge warna="tersedia" dot={false} className="px-2 py-0.5 text-[10px]">Tenant</Badge>
-                        </Link>
+                        {!punyaPeranPengelola && (
+                          <Link
+                            href="/pengajuan"
+                            className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-surface-2"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon name="file" size={15} className="text-ink-2" />
+                              <span>Pengajuan Saya</span>
+                            </span>
+                            <Badge warna="tersedia" dot={false} className="px-2 py-0.5 text-[10px]">Tenant</Badge>
+                          </Link>
+                        )}
                       </div>
 
                       <div className="border-t border-line px-2 py-1.5">
@@ -443,7 +447,19 @@ export default function Layout({
           {[
             { href: '/', label: 'Beranda', icon: 'home', aktif: router.pathname === '/' },
             { href: '/acara', label: 'Denah', icon: 'map', aktif: router.pathname.startsWith('/acara') },
-            { href: user ? '/pengajuan' : '/masuk?next=%2Fpengajuan', label: 'Pengajuan', icon: 'file', aktif: router.pathname.startsWith('/pengajuan') },
+            punyaPeranPengelola
+              ? {
+                  href: isSuperadmin ? '/superadmin/akun' : '/ketua',
+                  label: isSuperadmin ? 'Admin' : 'Dashboard',
+                  icon: 'grid',
+                  aktif: router.pathname.startsWith('/ketua') || router.pathname.startsWith('/superadmin'),
+                }
+              : {
+                  href: user ? '/pengajuan' : '/masuk?next=%2Fpengajuan',
+                  label: 'Pengajuan',
+                  icon: 'file',
+                  aktif: router.pathname.startsWith('/pengajuan'),
+                },
             { href: user ? '/notifikasi' : '/masuk?next=%2Fnotifikasi', label: 'Notifikasi', icon: 'bell', aktif: router.pathname.startsWith('/notifikasi'), badge: belumDibaca },
           ].map((tab) => (
             <Link

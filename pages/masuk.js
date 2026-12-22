@@ -47,28 +47,34 @@ export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = 
       )
     }
 
-    // Sesuai Figma 06 · Handoff ke kode:
-    // Kembali ke halaman asal (next). Jika masuk langsung dari /masuk:
-    // superadmin -> /admin (jika ada) atau /acara; punya peran Ketua/panitia acara belum Selesai -> /acara/[slug] / /pengajuan; selain itu -> /pengajuan.
+    // Sesuai alur peran:
+    // 1. Jika ada query next yang aman -> kembali ke halaman asal.
+    // 2. Superadmin -> /superadmin/akun
+    // 3. Ketua (can_chair) atau anggota panitia (event_members) -> /ketua
+    // 4. Tenant / publik -> /pengajuan
     const nextAman = tujuanAman(next)
     if (nextAman) {
       router.replace(nextAman)
+      return
+    }
+    const appMeta = data?.user?.app_metadata || {}
+    if (appMeta.role === 'superadmin') {
+      router.replace('/superadmin/akun')
+      return
+    }
+    if (appMeta.can_chair === true) {
+      router.replace('/ketua')
       return
     }
     const uid = data?.user?.id
     if (uid) {
       const { data: mem } = await supabase
         .from('event_members')
-        .select('role, events(slug, status)')
+        .select('event_id')
         .eq('user_id', uid)
-        .limit(5)
-      const aktif = (mem || []).find((m) => {
-        const ev = Array.isArray(m.events) ? m.events[0] : m.events
-        return ev && ev.status === 'published'
-      })
-      const evAktif = aktif && (Array.isArray(aktif.events) ? aktif.events[0] : aktif.events)
-      if (evAktif?.slug) {
-        router.replace(`/acara/${evAktif.slug}`)
+        .limit(1)
+      if (mem && mem.length > 0) {
+        router.replace('/ketua')
         return
       }
     }

@@ -401,26 +401,14 @@ export default function KetuaLayout({
                   )}
 
                   <Link
-                    href="/tenant/pengajuan"
-                    onClick={() => {
-                      setDropdownOpen(false);
-                      setMobileOpen(false);
-                    }}
-                    className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#D6D0C7] hover:bg-white/10 hover:text-white transition"
-                  >
-                    <Ikon nama="pengajuan" size={16} />
-                    <span>Pengajuan Saya (sebagai tenant)</span>
-                  </Link>
-
-                  <Link
-                    href="/ketua/acara"
+                    href="/ketua"
                     onClick={() => {
                       setDropdownOpen(false);
                       setMobileOpen(false);
                     }}
                     className="block px-2.5 py-2 rounded-xl text-xs font-medium text-[#E5D5BC] hover:bg-white/10 transition"
                   >
-                    ← Semua acara &amp; draf baru
+                    ← Kembali ke Daftar Acara &amp; Draf
                   </Link>
                 </div>
 
@@ -470,7 +458,7 @@ export default function KetuaLayout({
             <button
               type="button"
               onClick={handleLogout}
-              className="px-2.5 py-1.5 rounded-lg text-xs text-white/70 hover:text-white hover:bg-white/10 transition shrink-0"
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#6B2A2A] text-[13px] font-medium text-[#EFE5D1] hover:text-[#F5B7B7] transition shrink-0"
             >
               Keluar
             </button>

@@ -109,7 +109,7 @@ export async function getServerSideProps(context) {
       .single(),
     supabase
       .from('event_members')
-      .select('id, event_id, role, can_edit_map, can_verify_payment, created_at')
+      .select('event_id, role, can_edit_map, can_verify_payment, created_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false }),
   ]);
@@ -124,7 +124,7 @@ export async function getServerSideProps(context) {
     const { data: daftarEvents } = await supabase
       .from('events')
       .select(
-        'id, name, slug, status, venue_name, start_date, end_date, created_at'
+        'id, name, slug, status, location, start_date, end_date, created_at'
       )
       .in('id', eventIds);
 
@@ -138,7 +138,7 @@ export async function getServerSideProps(context) {
       const ev = eventsMap.get(m.event_id);
       if (!ev) return null;
       return {
-        memberId: m.id,
+        memberId: `${m.event_id}-${m.role}`,
         role: m.role,
         can_edit_map: Boolean(m.can_edit_map),
         can_verify_payment: Boolean(m.can_verify_payment),
@@ -150,6 +150,7 @@ export async function getServerSideProps(context) {
   // Tentukan apakah akun ini punya wewenang Ketua untuk membuat acara baru
   const pernahJadiKetua = daftarAcara.some((item) => item.role === 'ketua');
   const profilKetua =
+    Boolean(claims?.app_metadata?.can_chair) ||
     profil?.role === 'ketua' ||
     profil?.is_ketua === true ||
     profil?.can_create_event === true;
@@ -220,7 +221,7 @@ export default function PortalSemuaAcaraPage({
   async function handleKeluar() {
     const supabase = createClient();
     await supabase.auth.signOut();
-    router.push('/');
+    router.push('/masuk');
   }
 
   async function handleSimpanAcara(lanjutKeDenah) {
@@ -240,7 +241,7 @@ export default function PortalSemuaAcaraPage({
       const payloadAcara = {
         name: form.name.trim(),
         slug: slugBaru,
-        venue_name: form.venue_name.trim() || null,
+        location: form.venue_name.trim() || 'Kampus',
         description: form.description.trim() || null,
         start_date: form.start_date,
         end_date: form.end_date || form.start_date,
@@ -288,7 +289,7 @@ export default function PortalSemuaAcaraPage({
 
       setDaftarAcara((prev) => [
         {
-          memberId: memberBaru.id,
+          memberId: `${acaraBaru.id}-ketua`,
           role: 'ketua',
           can_edit_map: true,
           can_verify_payment: true,
@@ -328,21 +329,14 @@ export default function PortalSemuaAcaraPage({
             <span className="text-xs text-[#9D968C]">Ruang Kerja Panitia</span>
           </div>
 
-          <div className="flex items-center gap-4 text-xs">
-            <Link
-              href="/tenant/pengajuan"
-              className="text-[#B8B1A6] hover:text-white transition"
-            >
-              Pengajuan Saya
-            </Link>
-            <span className="text-[#3C3832]">|</span>
+          <div className="flex items-center gap-3 text-xs">
             <span className="font-semibold text-[#E8E3DA] hidden sm:inline">
               {profil?.full_name}
             </span>
             <button
               type="button"
               onClick={handleKeluar}
-              className="text-[#9D968C] hover:text-white transition"
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#6B2A2A] text-[13px] font-medium text-[#EFE5D1] hover:text-[#F5B7B7] transition"
             >
               Keluar
             </button>
@@ -352,6 +346,16 @@ export default function PortalSemuaAcaraPage({
 
       {/* Konten Utama */}
       <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
+        <div>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
+          >
+            <span>←</span>
+            <span>Kembali ke Halaman Utama</span>
+          </Link>
+        </div>
+
         {/* Header Portal */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-2">
@@ -509,7 +513,7 @@ export default function PortalSemuaAcaraPage({
                       </h2>
                       <p className="text-xs text-[#8C857B] mt-1">
                         {formatRentangTanggal(acara.start_date, acara.end_date)}
-                        {acara.venue_name ? ` · ${acara.venue_name}` : ''}
+                        {acara.location ? ` · ${acara.location}` : ''}
                       </p>
                     </div>
 
