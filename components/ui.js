@@ -1,6 +1,132 @@
 // Komponen UI dasar CampusBooth · Tema A1 Noir & Champagne (Figma 01 · Design System & G01).
 import Link from 'next/link'
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+
+// useLayoutEffect memicu peringatan saat SSR; pakai useEffect di server.
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
+// ---------------- Animasi: Reveal saat di-scroll ----------------
+
+export function Reveal({ as: Tag = 'div', delay = 0, className = '', style, children, ...props }) {
+  const ref = useRef(null)
+  const [tampil, setTampil] = useState(false)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (typeof IntersectionObserver === 'undefined') {
+      const raf = requestAnimationFrame(() => setTampil(true))
+      return () => cancelAnimationFrame(raf)
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setTampil(true)
+          io.disconnect()
+        }
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -40px 0px' }
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+
+  return (
+    <Tag
+      ref={ref}
+      className={`cb-reveal ${tampil ? 'is-visible' : ''} ${className}`}
+      style={{ ...style, '--reveal-delay': `${delay}ms` }}
+      {...props}
+    >
+      {children}
+    </Tag>
+  )
+}
+
+// ---------------- Animasi: angka menghitung naik ----------------
+
+export function useCountUp(target, durasi = 1200) {
+  const [nilai, setNilai] = useState(0)
+  useEffect(() => {
+    const akhir = Number(target) || 0
+    const tanpaGerak = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    let raf
+    const mulai = performance.now()
+    const langkah = (t) => {
+      const p = tanpaGerak ? 1 : Math.min(1, (t - mulai) / durasi)
+      const eased = 1 - Math.pow(1 - p, 4)
+      setNilai(Math.round(akhir * eased))
+      if (p < 1) raf = requestAnimationFrame(langkah)
+    }
+    raf = requestAnimationFrame(langkah)
+    return () => cancelAnimationFrame(raf)
+  }, [target, durasi])
+  return nilai
+}
+
+// ---------------- Segmented Tabs dengan indikator meluncur ----------------
+
+export function SegmentedTabs({ tabs, value, onChange, className = '', size = 'sm' }) {
+  const tombolRef = useRef({})
+  const [indikator, setIndikator] = useState({ left: 0, width: 0, siap: false })
+  const kunciTabs = tabs.map((t) => `${t.id}:${t.label}`).join('|')
+
+  useIsoLayoutEffect(() => {
+    function ukur() {
+      const el = tombolRef.current[value]
+      if (!el) return
+      setIndikator({ left: el.offsetLeft, width: el.offsetWidth, siap: true })
+    }
+    ukur()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(ukur) : null
+    Object.values(tombolRef.current).forEach((el) => el && ro?.observe(el))
+    window.addEventListener('resize', ukur)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', ukur)
+    }
+  }, [value, kunciTabs])
+
+  const pad = size === 'md' ? 'px-5 py-2 text-sm' : 'px-4 py-1.5 text-xs'
+
+  return (
+    <div
+      role="tablist"
+      className={`relative inline-flex rounded-full border border-line bg-surface p-1 ${className}`}
+    >
+      <span
+        aria-hidden="true"
+        className="absolute top-1 bottom-1 left-0 rounded-full bg-primary shadow-[0_4px_16px_rgba(229,213,188,0.25)]"
+        style={{
+          width: indikator.width,
+          transform: `translateX(${indikator.left}px)`,
+          opacity: indikator.siap ? 1 : 0,
+          transition: indikator.siap
+            ? 'transform 420ms cubic-bezier(0.22,1,0.36,1), width 420ms cubic-bezier(0.22,1,0.36,1), opacity 200ms'
+            : 'none',
+        }}
+      />
+      {tabs.map((t) => {
+        const aktif = value === t.id
+        return (
+          <button
+            key={t.id}
+            ref={(el) => { tombolRef.current[t.id] = el }}
+            type="button"
+            role="tab"
+            aria-selected={aktif}
+            onClick={() => onChange(t.id)}
+            className={`cb-press relative z-10 rounded-full font-semibold whitespace-nowrap ${pad} ${
+              aktif ? 'text-[#131312]' : 'text-ink-2 hover:text-ink'
+            } ${!indikator.siap && aktif ? 'bg-primary' : ''}`}
+          >
+            {t.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
 // ---------------- Logo & Ikon ----------------
 
@@ -188,11 +314,11 @@ export function BoothChip({ code, ukuran, status = 'available', selected = false
 
 const VARIAN_TOMBOL = {
   primary:
-    'bg-primary text-[#131312] hover:bg-primary-hover active:bg-[#c5ac84] disabled:bg-surface-2 disabled:text-muted disabled:border disabled:border-line',
+    'bg-primary text-[#131312] hover:bg-primary-hover hover:shadow-[0_8px_24px_-6px_rgba(229,213,188,0.45)] active:bg-[#c5ac84] disabled:bg-surface-2 disabled:text-muted disabled:shadow-none disabled:ring-1 disabled:ring-line disabled:ring-inset',
   gold:
-    'bg-gradient-to-br from-[#F1E6D2] to-[#C9A97A] text-[#131312] hover:brightness-95 active:brightness-90 disabled:bg-surface-2 disabled:bg-none disabled:text-muted',
+    'bg-gradient-to-br from-[#F1E6D2] to-[#C9A97A] text-[#131312] hover:brightness-105 hover:shadow-[0_8px_24px_-6px_rgba(201,169,122,0.5)] active:brightness-95 disabled:bg-none disabled:bg-surface-2 disabled:text-muted disabled:shadow-none',
   secondary:
-    'bg-surface text-ink border border-line hover:border-primary/45 hover:bg-surface-2 disabled:text-muted disabled:opacity-60',
+    'bg-surface text-ink border border-line hover:border-primary/45 hover:bg-surface-2 hover:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.6)] disabled:text-muted disabled:opacity-60',
   ghost:
     'bg-transparent text-ink-2 hover:bg-surface hover:text-ink disabled:text-muted',
   danger:
@@ -210,14 +336,49 @@ const UKURAN_TOMBOL = {
   pill: 'h-10 px-5 text-sm rounded-full',
 }
 
+const KATEGORI_UKURAN = [
+  { uji: /^h-/, nama: 'h' },
+  { uji: /^px-/, nama: 'px' },
+  { uji: /^text-(xs|sm|base|lg|xl|\[)/, nama: 'text' },
+  { uji: /^rounded(-|$)/, nama: 'rounded' },
+]
+
+function gabungUkuran(dasar, extra) {
+  const tokenExtra = extra.split(/\s+/).filter(Boolean)
+  const ditimpa = new Set(
+    KATEGORI_UKURAN.filter((k) => tokenExtra.some((t) => k.uji.test(t))).map((k) => k.nama)
+  )
+  if (ditimpa.size === 0) return dasar
+  return dasar
+    .split(' ')
+    .filter((t) => !KATEGORI_UKURAN.some((k) => ditimpa.has(k.nama) && k.uji.test(t)))
+    .join(' ')
+}
+
 export const kelasTombol = (varian = 'primary', size = 'md', extra = '') =>
-  `inline-flex items-center justify-center gap-2 font-semibold transition duration-150 cursor-pointer disabled:cursor-not-allowed select-none ${VARIAN_TOMBOL[varian] || VARIAN_TOMBOL.primary} ${UKURAN_TOMBOL[size] || UKURAN_TOMBOL.md} ${extra}`
+  `cb-btn inline-flex items-center justify-center gap-2 font-semibold cursor-pointer disabled:cursor-not-allowed select-none ${VARIAN_TOMBOL[varian] || VARIAN_TOMBOL.primary} ${gabungUkuran(UKURAN_TOMBOL[size] || UKURAN_TOMBOL.md, extra)} ${extra}`
+
+function Spinner() {
+  return (
+    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  )
+}
 
 export function Button({ varian = 'primary', variant, size = 'md', className = '', loading, children, disabled, ...props }) {
   const v = variant || varian
   return (
     <button className={kelasTombol(v, size, className)} disabled={disabled || loading} {...props}>
-      {loading ? 'Memproses…' : children}
+      {loading ? (
+        <>
+          <Spinner />
+          <span>Memproses…</span>
+        </>
+      ) : (
+        children
+      )}
     </button>
   )
 }
@@ -355,13 +516,13 @@ export function ConfirmDialog({
   if (!open) return null
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className="cb-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="cb-dialog-title"
       onClick={(e) => e.target === e.currentTarget && onClose?.()}
     >
-      <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-2xl">
+      <div className="cb-zoom-in w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-2xl">
         <div className={`mb-4 inline-flex h-11 w-11 items-center justify-center rounded-full ${destructive ? 'bg-danger-soft text-danger-ink' : 'bg-primary-soft text-primary'}`}>
           <Icon name="alert" size={20} />
         </div>
@@ -399,7 +560,7 @@ export function Toast({ open, onClose, title, description, tone = 'warn' }) {
           {description && <p className="text-xs text-muted">{description}</p>}
         </div>
         {onClose && (
-          <button type="button" onClick={onClose} aria-label="Tutup pesan" className="rounded-lg p-1 text-muted hover:text-ink">
+          <button type="button" onClick={onClose} aria-label="Tutup pesan" className="cb-press rounded-lg p-1 text-muted hover:text-ink">
             <Icon name="x" size={15} />
           </button>
         )}

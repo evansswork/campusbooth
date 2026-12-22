@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import Layout from '@/components/Layout'
 import KartuAcara, { statusPendaftaran } from '@/components/KartuAcara'
-import { Alert, ButtonLink, Eyebrow, Icon, Input } from '@/components/ui'
+import { Alert, ButtonLink, Eyebrow, Icon, Input, SegmentedTabs } from '@/components/ui'
 import { createClient } from '@/lib/supabase/server'
 
 export async function getServerSideProps(context) {
@@ -92,24 +92,16 @@ export default function DaftarAcara({ acara, boothRingkas, galat }) {
 
       {/* Filter & Search Bar */}
       <div className="mt-7 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div className="inline-flex self-start rounded-full border border-line bg-surface p-1">
-          {[
+        <SegmentedTabs
+          className="self-start"
+          value={tab}
+          onChange={setTab}
+          tabs={[
             { id: 'aktif', label: `Sedang buka (${jmlAktif})` },
             { id: 'semua', label: `Semua (${acara.length})` },
             ...(jmlLain > 0 ? [{ id: 'lain', label: `Selesai & batal (${jmlLain})` }] : []),
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                tab === t.id ? 'bg-primary text-[#131312]' : 'text-ink-2 hover:text-ink'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+          ]}
+        />
 
         <div className="relative w-full sm:w-72">
           <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted">

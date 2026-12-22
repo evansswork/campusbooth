@@ -154,6 +154,224 @@ h1, h2, h3, h4, .font-display {
   animation: cb-marquee 32s linear infinite;
 }
 
+/* =====================================================================
+   SISTEM ANIMASI CampusBooth
+   Kurva ease "out-expo" supaya gerak terasa halus, bukan kaku.
+   ===================================================================== */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes cb-fade-up {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes cb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes cb-pop-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes cb-zoom-in {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes cb-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes cb-float-rot {
+  0%, 100% { transform: rotate(-12deg) translateY(0); }
+  50% { transform: rotate(-8deg) translateY(-6px); }
+}
+
+@keyframes cb-booth-drop {
+  0% { opacity: 0; transform: translateY(-28px); }
+  70% { opacity: 1; transform: translateY(2px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes cb-ping {
+  0% { transform: scale(1); opacity: 0.75; }
+  80%, 100% { transform: scale(2.4); opacity: 0; }
+}
+
+@keyframes cb-glow-drift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(4%, 6%, 0) scale(1.08); }
+}
+
+@keyframes cb-text-shine {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+
+@keyframes cb-dash {
+  to { stroke-dashoffset: 0; }
+}
+
+.cb-fade-up { animation: cb-fade-up 700ms var(--ease-out) both; }
+.cb-fade-in { animation: cb-fade-in 400ms var(--ease-out) both; }
+.cb-pop-in { animation: cb-pop-in 220ms var(--ease-out) both; transform-origin: top right; }
+.cb-zoom-in { animation: cb-zoom-in 260ms var(--ease-out) both; }
+.cb-float { animation: cb-float 5s ease-in-out infinite; }
+.cb-float-rot { animation: cb-float-rot 6s ease-in-out infinite; }
+.cb-ping { animation: cb-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+.cb-glow { animation: cb-glow-drift 14s ease-in-out infinite; }
+.cb-page-in { animation: cb-fade-in 360ms var(--ease-out) both; }
+
+.cb-booth-in {
+  animation: cb-booth-drop 650ms var(--ease-out) both;
+  transform-box: fill-box;
+}
+
+.cb-svg-float {
+  animation: cb-float 4s ease-in-out infinite;
+  transform-box: fill-box;
+}
+
+.cb-draw {
+  stroke-dasharray: 1400;
+  stroke-dashoffset: 1400;
+  animation: cb-dash 1.6s var(--ease-out) 200ms forwards;
+}
+
+.cb-text-shine {
+  background-image: linear-gradient(100deg, #e5d5bc 0%, #c9a97a 30%, #f8efe0 50%, #c9a97a 70%, #e5d5bc 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: cb-text-shine 6s linear infinite;
+}
+
+/* Scroll reveal (komponen <Reveal>) */
+.cb-reveal {
+  opacity: 0;
+  transform: translateY(26px);
+  transition:
+    opacity 700ms var(--ease-out),
+    transform 700ms var(--ease-out);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+
+.cb-reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* Tombol: efek tekan halus + kilau saat hover */
+.cb-btn {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 220ms var(--ease-out),
+    border-color 220ms var(--ease-out),
+    color 220ms var(--ease-out),
+    box-shadow 260ms var(--ease-out),
+    filter 220ms var(--ease-out),
+    opacity 220ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.cb-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.22) 50%, transparent 70%);
+  transform: translateX(-120%);
+  transition: transform 700ms var(--ease-out);
+}
+
+.cb-btn:hover:not(:disabled)::after {
+  transform: translateX(120%);
+}
+
+.cb-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.cb-btn .cb-arrow {
+  display: inline-block;
+  transition: transform 260ms var(--ease-out);
+}
+
+.cb-btn:hover .cb-arrow {
+  transform: translateX(3px);
+}
+
+/* Tombol kecil umum (ikon, zoom, tab) */
+.cb-press {
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 200ms var(--ease-out),
+    border-color 200ms var(--ease-out),
+    color 200ms var(--ease-out),
+    box-shadow 200ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.cb-press:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+/* Garis bawah animasi untuk tautan navigasi */
+.cb-link-underline {
+  position: relative;
+}
+
+.cb-link-underline::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 320ms var(--ease-out);
+}
+
+.cb-link-underline:hover::after,
+.cb-link-underline[data-aktif="true"]::after {
+  transform: scaleX(1);
+  transform-origin: left;
+}
+
+/* Accordion halus (FAQ) */
+.cb-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 380ms var(--ease-out),
+    opacity 300ms var(--ease-out);
+}
+
+.cb-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.cb-collapse > * {
+  overflow: hidden;
+  min-height: 0;
+}
+
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -163,5 +381,9 @@ h1, h2, h3, h4, .font-display {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .cb-reveal {
+    opacity: 1;
+    transform: none;
   }
 }

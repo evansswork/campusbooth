@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Layout, { useUser } from '@/components/Layout'
 import Denah, { Denah3D, DenahSkeleton, formatUkuranBooth, posisiDeskriptif, useBooths } from '@/components/Denah'
 import { rentangTanggal, statusPendaftaran } from '@/components/KartuAcara'
-import { Alert, Button, ButtonLink, Card, Eyebrow, Icon, StatusBadge, Toast } from '@/components/ui'
+import { Alert, Button, ButtonLink, Card, Eyebrow, Icon, SegmentedTabs, StatusBadge, Toast } from '@/components/ui'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { createClient as createBrowserClient } from '@/lib/supabase/component'
 import { BUCKET, linkPublik } from '@/lib/storage'
@@ -297,26 +297,14 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
           <Card className="p-4 sm:p-5">
             {/* Bar Kontrol 2D/3D + Filter Status */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-xl border border-line bg-[#141312] p-1">
-                <button
-                  type="button"
-                  onClick={() => setMode('2d')}
-                  className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-                    mode === '2d' ? 'bg-primary text-[#131312]' : 'text-ink-2 hover:text-ink'
-                  }`}
-                >
-                  2D
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('3d')}
-                  className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-                    mode === '3d' ? 'bg-primary text-[#131312]' : 'text-ink-2 hover:text-ink'
-                  }`}
-                >
-                  3D
-                </button>
-              </div>
+              <SegmentedTabs
+                value={mode}
+                onChange={setMode}
+                tabs={[
+                  { id: '2d', label: 'Denah 2D' },
+                  { id: '3d', label: 'Tampilan 3D' },
+                ]}
+              />
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
@@ -331,9 +319,9 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
                       key={chip.id}
                       type="button"
                       onClick={() => setFilterStatus(chip.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      className={`cb-press inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
                         aktif
-                          ? 'border-ink bg-ink text-[#131312]'
+                          ? 'border-primary/60 bg-primary-soft text-ink shadow-[0_0_0_3px_rgba(229,213,188,0.08)]'
                           : 'border-line bg-[#161513] text-ink-2 hover:border-primary/40 hover:text-ink'
                       }`}
                     >
@@ -369,10 +357,10 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
                   key={f.label}
                   type="button"
                   onClick={() => f.set((v) => !v)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
+                  className={`cb-press inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium ${
                     f.aktif
                       ? 'border-primary bg-primary-soft text-ink'
-                      : 'border-line bg-[#161513] text-ink-2 hover:text-ink'
+                      : 'border-line bg-[#161513] text-ink-2 hover:border-primary/35 hover:text-ink'
                   }`}
                 >
                   {f.aktif && <Icon name="check" size={12} className="text-primary" />}
@@ -392,7 +380,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
             )}
 
             {/* Kanvas Denah 2D / 3D / Skeleton */}
-            <div className="mt-4">
+            <div key={mode} className="cb-fade-in mt-4">
               {memuat ? (
                 <DenahSkeleton />
               ) : mode === '3d' ? (
@@ -735,10 +723,27 @@ function PanelDetailBooth({
         {infoPos?.tetangga?.length > 0 && (
           <div className="flex items-center justify-between gap-4 py-2.5">
             <dt className="text-muted">Tetangga</dt>
-            <dd className="text-right text-xs font-medium text-ink-2">
-              {infoPos.tetangga
-                .map((t) => `${t.code} ${t.business_name || STATUS_BOOTH[t.status]?.label?.toLowerCase() || ''}`)
-                .join(' · ')}
+            <dd className="flex flex-wrap justify-end gap-1.5">
+              {infoPos.tetangga.map((t) => {
+                const dot =
+                  t.status === 'available'
+                    ? 'bg-tersedia'
+                    : t.status === 'booked'
+                      ? 'bg-dipesan'
+                      : 'bg-terisi'
+                return (
+                  <button
+                    key={t.booth_id}
+                    type="button"
+                    onClick={() => onPilihAlternatif(t)}
+                    className="cb-press inline-flex items-center gap-1.5 rounded-full border border-line bg-[#161513] px-2.5 py-0.5 text-xs font-medium text-ink-2 hover:border-primary/45 hover:text-ink"
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+                    <span className="font-semibold text-ink">{t.code}</span>
+                    <span>{t.business_name || STATUS_BOOTH[t.status]?.label?.toLowerCase() || ''}</span>
+                  </button>
+                )
+              })}
             </dd>
           </div>
         )}

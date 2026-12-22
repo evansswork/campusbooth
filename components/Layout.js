@@ -154,7 +154,8 @@ export default function Layout({
                 <Link
                   key={m.href}
                   href={m.href}
-                  className={`text-sm transition ${
+                  data-aktif={m.aktif}
+                  className={`cb-link-underline text-sm transition-colors duration-300 ${
                     m.aktif ? 'font-semibold text-primary' : 'text-ink-2 hover:text-ink'
                   }`}
                 >
@@ -183,7 +184,7 @@ export default function Layout({
                 {punyaPeranPengelola && (
                   <Link
                     href={isSuperadmin ? '/superadmin/akun' : '/ketua'}
-                    className="hidden items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-ink-2 transition hover:bg-surface hover:text-ink lg:inline-flex"
+                    className="cb-press hidden items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-ink-2 hover:bg-surface hover:text-ink lg:inline-flex"
                   >
                     <Icon name="grid" size={16} />
                     <span>{isSuperadmin ? 'Panel Superadmin' : 'Dashboard acara'}</span>
@@ -194,7 +195,7 @@ export default function Layout({
                 {!punyaPeranPengelola && (
                   <Link
                     href="/pengajuan"
-                    className={`inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-medium transition sm:px-3 ${
+                    className={`cb-press inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-medium sm:px-3 ${
                       router.pathname.startsWith('/pengajuan')
                         ? 'bg-surface text-primary'
                         : 'text-ink-2 hover:bg-surface hover:text-ink'
@@ -219,18 +220,21 @@ export default function Layout({
                     }
                     aria-label="Notifikasi"
                     aria-expanded={panelNotif}
-                    className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-2 transition hover:bg-surface hover:text-ink"
+                    className={`cb-press relative inline-flex h-9 w-9 items-center justify-center rounded-xl hover:bg-surface hover:text-ink ${
+                      panelNotif ? 'bg-surface text-ink' : 'text-ink-2'
+                    }`}
                   >
                     <Icon name="bell" size={18} />
                     {belumDibaca > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-bold text-white">
+                      <span className="absolute -top-0.5 -right-0.5 isolate grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-bold text-white">
+                        <span className="cb-ping absolute inset-0 -z-10 rounded-full bg-danger" aria-hidden="true" />
                         {belumDibaca > 9 ? '9+' : belumDibaca}
                       </span>
                     )}
                   </button>
 
                   {panelNotif && (
-                    <div className="absolute right-0 mt-2 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl">
+                    <div className="cb-pop-in absolute right-0 mt-2 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl">
                       <div className="flex items-center justify-between border-b border-line px-4 py-3">
                         <span className="font-display text-sm font-bold text-ink">Notifikasi</span>
                         {notifs.length > 0 && (
@@ -327,13 +331,15 @@ export default function Layout({
                     }
                     aria-label="Menu akun"
                     aria-expanded={panelAkun}
-                    className="grid h-9 w-9 place-items-center rounded-full bg-primary font-display text-xs font-extrabold text-[#131312] transition hover:bg-primary-hover"
+                    className={`cb-press grid h-9 w-9 place-items-center rounded-full bg-primary font-display text-xs font-extrabold text-[#131312] hover:bg-primary-hover ${
+                      panelAkun ? 'ring-2 ring-primary/40 ring-offset-2 ring-offset-bg' : ''
+                    }`}
                   >
                     {inisial}
                   </button>
 
                   {panelAkun && (
-                    <div className="absolute right-0 mt-2 w-72 overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl">
+                    <div className="cb-pop-in absolute right-0 mt-2 w-72 overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl">
                       <div className="border-b border-line px-4 py-3.5">
                         <p className="truncate text-sm font-semibold text-ink">{namaTampil}</p>
                         <p className="truncate text-xs text-muted">{user.email}</p>
@@ -416,7 +422,7 @@ export default function Layout({
 
       {/* Main Content */}
       <main
-        className={`flex-1 pb-24 md:pb-12 ${
+        className={`cb-page-in flex-1 pb-24 md:pb-12 ${
           tanpaPadding ? '' : `mx-auto w-full ${lebar} px-4 py-8 sm:px-6 lg:px-8`
         }`}
       >
@@ -429,10 +435,10 @@ export default function Layout({
           <div className="mx-auto flex max-w-[1280px] flex-col items-center justify-between gap-4 px-4 py-7 text-xs text-muted sm:flex-row sm:px-6 lg:px-8">
             <p>© 2027 CampusBooth · Sistem penyewaan booth acara kampus</p>
             <div className="flex flex-wrap items-center gap-5">
-              <Link href="/acara" className="hover:text-ink">Acara</Link>
-              <Link href="/verifikasi" className="hover:text-ink">Cek surat</Link>
-              <Link href="/#bantuan" className="hover:text-ink">Bantuan</Link>
-              {!user && <Link href="/masuk" className="hover:text-ink">Masuk</Link>}
+              <Link href="/acara" className="cb-link-underline transition-colors hover:text-ink">Acara</Link>
+              <Link href="/verifikasi" className="cb-link-underline transition-colors hover:text-ink">Cek surat</Link>
+              <Link href="/#bantuan" className="cb-link-underline transition-colors hover:text-ink">Bantuan</Link>
+              {!user && <Link href="/masuk" className="cb-link-underline transition-colors hover:text-ink">Masuk</Link>}
             </div>
           </div>
         </footer>
@@ -465,10 +471,10 @@ export default function Layout({
             <Link
               key={tab.label}
               href={tab.href}
-              className="flex flex-col items-center justify-center gap-1 py-0.5 text-center"
+              className="cb-press flex flex-col items-center justify-center gap-1 py-0.5 text-center"
             >
               <span
-                className={`relative flex h-8 w-14 items-center justify-center rounded-full transition ${
+                className={`relative flex h-8 w-14 items-center justify-center rounded-full transition-all duration-300 ease-out ${
                   tab.aktif ? 'bg-primary-soft text-primary' : 'text-muted'
                 }`}
               >
@@ -598,7 +604,7 @@ export function AuthShell({
               <div className="mt-6 grid grid-cols-2 rounded-2xl border border-line bg-[#161513] p-1">
                 <Link
                   href={`/masuk${qs}`}
-                  className={`rounded-xl py-2.5 text-center text-sm font-semibold transition ${
+                  className={`cb-press rounded-xl py-2.5 text-center text-sm font-semibold ${
                     activeTab === 'masuk'
                       ? 'bg-primary text-[#131312] md:bg-surface md:text-ink'
                       : 'text-muted hover:text-ink'
@@ -608,7 +614,7 @@ export function AuthShell({
                 </Link>
                 <Link
                   href={`/daftar${qs}`}
-                  className={`rounded-xl py-2.5 text-center text-sm font-semibold transition ${
+                  className={`cb-press rounded-xl py-2.5 text-center text-sm font-semibold ${
                     activeTab === 'daftar'
                       ? 'bg-primary text-[#131312] md:bg-surface md:text-ink'
                       : 'text-muted hover:text-ink'

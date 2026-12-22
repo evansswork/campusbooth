@@ -37,8 +37,15 @@ export default function KartuAcara({ a, index = 0, stats }) {
   return (
     <Link
       href={`/acara/${a.slug}`}
-      className={`group relative flex min-h-[260px] flex-col justify-between overflow-hidden rounded-3xl border border-line bg-gradient-to-br ${gradien} p-6 transition duration-200 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-[0_12px_36px_rgba(0,0,0,0.45)]`}
+      className="group block h-full rounded-3xl"
     >
+      <div
+        className={`relative flex h-full min-h-[260px] flex-col justify-between overflow-hidden rounded-3xl border border-line bg-gradient-to-br ${gradien} p-6 transition-[transform,border-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1.5 group-hover:border-primary/50 group-hover:shadow-[0_20px_44px_-12px_rgba(0,0,0,0.6)] group-active:translate-y-0 group-active:scale-[0.99]`}
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -right-24 h-48 w-48 rounded-full bg-primary/10 opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-100"
+        />
       {/* Top meta row */}
       <div className="flex items-start justify-between gap-3">
         <span className="text-[11px] font-semibold tracking-[0.18em] text-ink-2 uppercase">
@@ -53,7 +60,7 @@ export default function KartuAcara({ a, index = 0, stats }) {
 
       {/* Title & description */}
       <div className="my-6">
-        <h3 className="font-display text-2xl font-extrabold text-ink transition group-hover:text-primary">
+        <h3 className="font-display text-2xl font-extrabold text-ink transition-colors duration-300 group-hover:text-primary">
           {a.name}
         </h3>
         {a.description && (
@@ -70,7 +77,7 @@ export default function KartuAcara({ a, index = 0, stats }) {
             <Icon name="pin" size={13} className="text-primary" />
             <span className="truncate">{a.location}</span>
           </span>
-          <Icon name="chevron" size={15} className="text-muted transition group-hover:translate-x-0.5 group-hover:text-primary" />
+          <Icon name="chevron" size={15} className="text-muted transition duration-300 group-hover:translate-x-1 group-hover:text-primary" />
         </div>
         {(totalBooth != null || mulaiHarga != null) && (
           <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
@@ -86,6 +93,7 @@ export default function KartuAcara({ a, index = 0, stats }) {
             )}
           </div>
         )}
+      </div>
       </div>
     </Link>
   )
