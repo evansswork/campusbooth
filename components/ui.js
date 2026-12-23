@@ -75,13 +75,24 @@ export function SegmentedTabs({ tabs, value, onChange, className = '', size = 's
     function ukur() {
       const el = tombolRef.current[value]
       if (!el) return
-      setIndikator({ left: el.offsetLeft, width: el.offsetWidth, siap: true })
+      setIndikator({
+        left: el.offsetLeft,
+        width: el.offsetWidth,
+        siap: true,
+      })
     }
     ukur()
+    let aktif = true
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (aktif) ukur()
+      })
+    }
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(ukur) : null
     Object.values(tombolRef.current).forEach((el) => el && ro?.observe(el))
     window.addEventListener('resize', ukur)
     return () => {
+      aktif = false
       ro?.disconnect()
       window.removeEventListener('resize', ukur)
     }
@@ -92,17 +103,17 @@ export function SegmentedTabs({ tabs, value, onChange, className = '', size = 's
   return (
     <div
       role="tablist"
-      className={`relative inline-flex rounded-full border border-line bg-surface p-1 ${className}`}
+      className={`relative inline-flex max-w-full shrink-0 overflow-x-auto rounded-full border border-line bg-surface p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${className}`}
     >
       <span
         aria-hidden="true"
-        className="absolute top-1 bottom-1 left-0 rounded-full bg-primary shadow-[0_4px_16px_rgba(229,213,188,0.25)]"
+        className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-primary shadow-[0_4px_16px_rgba(229,213,188,0.25)]"
         style={{
           width: indikator.width,
           transform: `translateX(${indikator.left}px)`,
           opacity: indikator.siap ? 1 : 0,
           transition: indikator.siap
-            ? 'transform 420ms cubic-bezier(0.22,1,0.36,1), width 420ms cubic-bezier(0.22,1,0.36,1), opacity 200ms'
+            ? 'transform 380ms cubic-bezier(0.22,1,0.36,1), width 380ms cubic-bezier(0.22,1,0.36,1), opacity 200ms'
             : 'none',
         }}
       />
@@ -116,7 +127,7 @@ export function SegmentedTabs({ tabs, value, onChange, className = '', size = 's
             role="tab"
             aria-selected={aktif}
             onClick={() => onChange(t.id)}
-            className={`cb-press relative z-10 rounded-full font-semibold whitespace-nowrap ${pad} ${
+            className={`relative z-10 shrink-0 cursor-pointer rounded-full font-semibold whitespace-nowrap transition-colors duration-200 select-none ${pad} ${
               aktif ? 'text-[#131312]' : 'text-ink-2 hover:text-ink'
             } ${!indikator.siap && aktif ? 'bg-primary' : ''}`}
           >

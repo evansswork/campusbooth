@@ -40,7 +40,7 @@ export default function KartuAcara({ a, index = 0, stats }) {
       className="group block h-full rounded-3xl"
     >
       <div
-        className={`relative flex h-full min-h-[260px] flex-col justify-between overflow-hidden rounded-3xl border border-line bg-gradient-to-br ${gradien} p-6 transition-[transform,border-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1.5 group-hover:border-primary/50 group-hover:shadow-[0_20px_44px_-12px_rgba(0,0,0,0.6)] group-active:translate-y-0 group-active:scale-[0.99]`}
+        className={`relative flex h-full min-h-[284px] flex-col justify-between overflow-hidden rounded-3xl border border-line bg-gradient-to-br ${gradien} p-6 transition-[transform,border-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1.5 group-hover:border-primary/50 group-hover:shadow-[0_20px_44px_-12px_rgba(0,0,0,0.6)] group-active:translate-y-0 group-active:scale-[0.99]`}
       >
         <span
           aria-hidden="true"
@@ -58,16 +58,14 @@ export default function KartuAcara({ a, index = 0, stats }) {
         )}
       </div>
 
-      {/* Title & description */}
-      <div className="my-6">
-        <h3 className="font-display text-2xl font-extrabold text-ink transition-colors duration-300 group-hover:text-primary">
+      {/* Title & description (tinggi deskripsi 2 baris dikunci agar ukuran kartu selalu seragam di tiap tab) */}
+      <div className="my-5">
+        <h3 className="line-clamp-1 font-display text-2xl font-extrabold text-ink transition-colors duration-300 group-hover:text-primary">
           {a.name}
         </h3>
-        {a.description && (
-          <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-ink-2">
-            {a.description}
-          </p>
-        )}
+        <p className="mt-2 min-h-[2.85rem] line-clamp-2 text-sm leading-relaxed text-ink-2">
+          {a.description || ''}
+        </p>
       </div>
 
       {/* Footer stats */}

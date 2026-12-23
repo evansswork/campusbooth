@@ -130,6 +130,7 @@ export default function Layout({
   const sebelumnya = notifs.slice(2, 5)
 
   const linkKiri = [
+    { href: '/', label: 'Beranda', aktif: router.pathname === '/' },
     { href: '/acara', label: 'Acara', aktif: router.pathname.startsWith('/acara') },
     { href: '/#cara-menyewa', label: 'Cara menyewa', aktif: false },
     { href: '/verifikasi', label: 'Cek surat', aktif: router.pathname.startsWith('/verifikasi') },

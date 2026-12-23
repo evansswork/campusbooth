@@ -91,7 +91,7 @@ export default function DaftarAcara({ acara, boothRingkas, galat }) {
       )}
 
       {/* Filter & Search Bar */}
-      <div className="mt-7 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+      <div className="mt-7 flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <SegmentedTabs
           className="self-start"
           value={tab}
@@ -103,7 +103,7 @@ export default function DaftarAcara({ acara, boothRingkas, galat }) {
           ]}
         />
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full md:w-72">
           <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted">
             <Icon name="search" size={15} />
           </span>
@@ -138,8 +138,13 @@ export default function DaftarAcara({ acara, boothRingkas, galat }) {
           </div>
         ) : (
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {tersaring.map((a, idx) => (
-              <KartuAcara key={a.id} a={a} index={idx} stats={statsMap[a.id]} />
+            {tersaring.map((a) => (
+              <KartuAcara
+                key={a.id}
+                a={a}
+                index={Math.max(0, acara.findIndex((x) => x.id === a.id))}
+                stats={statsMap[a.id]}
+              />
             ))}
           </div>
         )}
