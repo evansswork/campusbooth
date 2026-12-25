@@ -181,10 +181,11 @@ export async function getServerSideProps(context) {
     }
   }
 
-  // Ambil data booths & applications acara ini
+  // Ambil data booths, applications, dan view public_booth_status (fallback jika RLS membatasi Panitia Denah)
   const [
     { data: daftarBooth, error: errBooth },
     { data: daftarPengajuan, error: errPengajuan },
+    { data: statusBoothPublik, error: errStatusPublik },
   ] = await Promise.all([
     supabase
       .from('booths')
@@ -213,6 +214,10 @@ export async function getServerSideProps(context) {
       )
       .eq('event_id', acara.id)
       .order('created_at', { ascending: true }),
+    supabase
+      .from('public_booth_status')
+      .select('*')
+      .eq('event_id', acara.id),
   ]);
 
   if (errBooth) {
@@ -220,6 +225,9 @@ export async function getServerSideProps(context) {
   }
   if (errPengajuan) {
     console.error('[ketua/index] Gagal memuat applications:', errPengajuan);
+  }
+  if (errStatusPublik) {
+    console.error('[ketua/index] Gagal memuat public_booth_status:', errStatusPublik);
   }
 
   const confirmedAppIds = (daftarPengajuan || [])
@@ -252,6 +260,7 @@ export async function getServerSideProps(context) {
       boothsAwal: daftarBooth || [],
       applicationsAwal: daftarPengajuan || [],
       designsAwal: daftarDesain || [],
+      publicBoothStatusAwal: statusBoothPublik || [],
     },
   };
 }
@@ -265,6 +274,7 @@ export default function DashboardKetuaPage({
   boothsAwal = [],
   applicationsAwal = [],
   designsAwal = [],
+  publicBoothStatusAwal = [],
 }) {
   const [applications, setApplications] = useState(applicationsAwal);
   const [sedangBatalkanId, setSedangBatalkanId] = useState(null);
@@ -289,14 +299,29 @@ export default function DashboardKetuaPage({
       appByBooth.get(app.booth_id).push(app);
     });
 
+    const publicStatusMap = new Map();
+    publicBoothStatusAwal.forEach((item) => {
+      const key = item.booth_id || item.id;
+      if (key) publicStatusMap.set(key, item);
+      if (item.code) publicStatusMap.set(item.code, item);
+    });
+
     const boothDenganStatus = boothsAwal.map((b) => {
       const apps = appByBooth.get(b.id) || [];
-      const adaConfirmed = apps.some((a) => a.status === 'confirmed');
-      const adaPendingPay = apps.some((a) =>
-        ['awaiting_payment', 'payment_review'].includes(a.status)
-      );
+      const pub = publicStatusMap.get(b.id) || publicStatusMap.get(b.code);
+
+      const adaConfirmed =
+        apps.some((a) => a.status === 'confirmed') ||
+        (apps.length === 0 && pub?.status === 'filled');
+      const adaPendingPay =
+        apps.some((a) =>
+          ['awaiting_payment', 'payment_review'].includes(a.status)
+        ) ||
+        (apps.length === 0 && pub?.status === 'booked');
       const ditutup =
-        b.is_closed || apps.some((a) => a.closes_booth === true);
+        b.is_closed ||
+        apps.some((a) => a.closes_booth === true) ||
+        (apps.length === 0 && pub?.status === 'closed');
 
       let statusDenah = 'tersedia';
       if (adaConfirmed) {
@@ -396,7 +421,7 @@ export default function DashboardKetuaPage({
       desainPerluCekCount: desainPerluCek.length,
       desainPertamaKode: desainPertama?.booths?.code || null,
     };
-  }, [boothsAwal, applications, designsAwal]);
+  }, [boothsAwal, applications, designsAwal, publicBoothStatusAwal]);
 
   // Status badge di bawah judul Halo, [Nama]
   const infoStatusHeader = useMemo(() => {
