@@ -26,7 +26,10 @@ export async function getServerSideProps(context) {
   const { eventId } = context.params;
   const userId = claims.sub;
 
-  const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: acaraSaya, error: errAcaraSaya },
+  ] = await Promise.all([
     supabase
       .from('profiles')
       .select('id, full_name, phone_wa')
@@ -40,6 +43,13 @@ export async function getServerSideProps(context) {
       .eq('user_id', userId),
   ]);
 
+  if (errProfil) {
+    console.error('[denah] Gagal memuat profil:', errProfil);
+  }
+  if (errAcaraSaya) {
+    console.error('[denah] Gagal memuat acaraSaya:', errAcaraSaya);
+  }
+
   const isUuid =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       eventId
@@ -51,6 +61,9 @@ export async function getServerSideProps(context) {
     : await queryAcara.eq('slug', eventId).single();
 
   if (errAcara || !acara) {
+    if (errAcara) {
+      console.error('[denah] Gagal memuat acara:', errAcara);
+    }
     return { notFound: true };
   }
 
@@ -79,7 +92,11 @@ export async function getServerSideProps(context) {
     : supabase;
 
   // 1. Ambil booths, pengajuan (pakai dbRead agar lolos RLS Panitia Denah), dan view publik sebagai fallback
-  const [{ data: booths }, { data: pengajuanAktif }, { data: statusBoothPublik }] =
+  const [
+    { data: booths, error: errBooths },
+    { data: pengajuanAktif, error: errPengajuan },
+    { data: statusBoothPublik, error: errStatusPublik },
+  ] =
     await Promise.all([
       supabase
         .from('booths')
@@ -97,6 +114,16 @@ export async function getServerSideProps(context) {
         .eq('event_id', acara.id),
     ]);
 
+  if (errBooths) {
+    console.error('[denah] Gagal memuat booths:', errBooths);
+  }
+  if (errPengajuan) {
+    console.error('[denah] Gagal memuat pengajuan:', errPengajuan);
+  }
+  if (errStatusPublik) {
+    console.error('[denah] Gagal memuat public_booth_status:', errStatusPublik);
+  }
+
   const publicStatusMap = new Map();
   (statusBoothPublik || []).forEach((item) => {
     const key = item.booth_id || item.id;
@@ -112,10 +139,14 @@ export async function getServerSideProps(context) {
 
   let kustomisasiMap = {};
   if (confirmedAppIds.length > 0) {
-    const { data: kustomisasiList } = await dbRead
+    const { data: kustomisasiList, error: errKustomisasi } = await dbRead
       .from('booth_designs')
       .select('*')
       .in('application_id', confirmedAppIds);
+
+    if (errKustomisasi) {
+      console.error('[denah] Gagal memuat booth_designs:', errKustomisasi);
+    }
 
     (kustomisasiList || []).forEach((k) => {
       kustomisasiMap[k.application_id] = k;
@@ -594,11 +625,15 @@ export default function DenahPage({
         }
       }
 
-      const { data: boothsServer } = await supabase
+      const { data: boothsServer, error: errBoothsServer } = await supabase
         .from('booths')
         .select('*')
         .eq('event_id', acara.id)
         .order('code', { ascending: true });
+
+      if (errBoothsServer) {
+        console.error('[denah] Gagal memuat ulang booths server:', errBoothsServer);
+      }
 
       setBoothsTerbaruServer(boothsServer || []);
       setKonflikInfo({
@@ -799,15 +834,20 @@ export default function DenahPage({
 
     try {
       const supabase = createClient();
-      const { data: acaraUpdated } = await supabase
+      const { data: acaraUpdated, error: errLahan } = await supabase
         .from('events')
         .update({ area_width_m: w, area_length_m: l })
         .eq('id', acara.id)
         .select('*')
         .single();
+      if (errLahan) throw errLahan;
       if (acaraUpdated) setAcara(acaraUpdated);
-    } catch (_) {
-      // Tetap gunakan ukuran lokal
+    } catch (err) {
+      console.error('[denah] Gagal menyimpan ukuran lahan:', err);
+      setPesan({
+        jenis: 'error',
+        teks: err.message || 'Gagal menyimpan ukuran lahan ke server.',
+      });
     }
   }
 
@@ -987,7 +1027,7 @@ export default function DenahPage({
 
     try {
       const supabase = createClient();
-      const { error } = await supabase.rpc('reset_booth_customization', {
+      const { error } = await supabase.rpc('reset_booth_design', {
         p_application_id: boothTargetReset.application_id,
         p_reason: alasanReset.trim(),
       });

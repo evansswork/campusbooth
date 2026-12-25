@@ -12,19 +12,26 @@ export async function getServerSideProps(context) {
     return { redirect: { destination: '/', permanent: false } };
   }
 
-  const [{ data: profil }, { data: reports }, { data: events }] =
-    await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, full_name')
-        .eq('id', claims.sub)
-        .single(),
-      supabase
-        .from('cross_event_reports')
-        .select('*')
-        .order('created_at', { ascending: false }),
-      supabase.from('events').select('id, name'),
-    ]);
+  const [
+    { data: profil, error: errProfil },
+    { data: reports, error: errReports },
+    { data: events, error: errEvents },
+  ] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, full_name')
+      .eq('id', claims.sub)
+      .single(),
+    supabase
+      .from('cross_event_reports')
+      .select('*')
+      .order('created_at', { ascending: false }),
+    supabase.from('events').select('id, name'),
+  ]);
+
+  if (errProfil) console.error('[superadmin/laporan] Gagal memuat profil:', errProfil);
+  if (errReports) console.error('[superadmin/laporan] Gagal memuat laporan:', errReports);
+  if (errEvents) console.error('[superadmin/laporan] Gagal memuat events:', errEvents);
 
   const userIds = Array.from(
     new Set(
@@ -36,10 +43,13 @@ export async function getServerSideProps(context) {
 
   let profilesMap = {};
   if (userIds.length > 0) {
-    const { data: profileList } = await supabase
+    const { data: profileList, error: errProfiles } = await supabase
       .from('profiles')
       .select('id, full_name')
       .in('id', userIds);
+    if (errProfiles) {
+      console.error('[superadmin/laporan] Gagal memuat profiles:', errProfiles);
+    }
     (profileList || []).forEach((p) => {
       profilesMap[p.id] = p;
     });

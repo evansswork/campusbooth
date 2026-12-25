@@ -4,6 +4,7 @@ import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
+import { BUCKET, PATH, cekFile } from '@/lib/storage';
 
 function formatTanggalPendek(isoString) {
   if (!isoString) return null;
@@ -45,10 +46,13 @@ export async function getServerSideProps(context) {
   const { eventId } = context.params;
   const userId = claims.sub;
 
-  const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: acaraSaya, error: errAcaraSaya },
+  ] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
@@ -56,6 +60,13 @@ export async function getServerSideProps(context) {
       .select('role, can_edit_map, can_verify_payment, events(id, slug, name, status)')
       .eq('user_id', userId),
   ]);
+
+  if (errProfil) {
+    console.error('[acara-kontak] Gagal memuat profil:', errProfil);
+  }
+  if (errAcaraSaya) {
+    console.error('[acara-kontak] Gagal memuat acaraSaya:', errAcaraSaya);
+  }
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
@@ -67,6 +78,9 @@ export async function getServerSideProps(context) {
     : await queryAcara.eq('slug', eventId).single();
 
   if (errAcara || !acara) {
+    if (errAcara) {
+      console.error('[acara-kontak] Gagal memuat acara:', errAcara);
+    }
     return { notFound: true };
   }
 
@@ -82,38 +96,30 @@ export async function getServerSideProps(context) {
     };
   }
 
-  // Ambil daftar pengajuan & pembayaran untuk hitung dampak status & pembatalan acara
-  const [{ data: daftarPengajuan }, { data: daftarPembayaran }] = await Promise.all([
-    supabase
-      .from('applications')
-      .select('id, status, locked_price, price')
-      .eq('event_id', acara.id),
-    supabase
-      .from('payments')
-      .select('id, status, amount')
-      .eq('event_id', acara.id),
-  ]);
+  if (member.role !== 'ketua') {
+    return {
+      redirect: {
+        destination: `/ketua/acara/${acara.slug || acara.id}`,
+        permanent: false,
+      },
+    };
+  }
+
+  // Ambil daftar pengajuan untuk hitung dampak status & pembatalan acara
+  const { data: daftarPengajuan, error: errPengajuan } = await supabase
+    .from('applications')
+    .select('id, status, price_snapshot, amount')
+    .eq('event_id', acara.id);
+
+  if (errPengajuan) {
+    console.error('[acara-kontak] Gagal memuat pengajuan:', errPengajuan);
+  }
 
   const apps = daftarPengajuan || [];
-  const pays = daftarPembayaran || [];
 
-  const statusDisetujui = ['approved', 'accepted', 'paid', 'confirmed', 'completed'];
-  const statusTerkonfirmasi = ['paid', 'confirmed', 'completed'];
-  const statusMenungguReviewBayar = [
-    'pending',
-    'submitted',
-    'under_review',
-    'waiting_review',
-    'approved',
-    'accepted',
-    'unpaid',
-  ];
-  const statusVerifikasi = [
-    'verifying',
-    'pending_verification',
-    'submitted',
-    'under_review',
-  ];
+  const statusDisetujui = ['awaiting_payment', 'payment_review', 'confirmed'];
+  const statusTerkonfirmasi = ['confirmed'];
+  const statusMenungguReviewBayar = ['submitted', 'awaiting_payment'];
 
   const jumlahDisetujui = apps.filter((p) =>
     statusDisetujui.includes(String(p.status || '').toLowerCase())
@@ -126,14 +132,14 @@ export async function getServerSideProps(context) {
   const ringkasanBatal = {
     terkonfirmasiCount: terkonfirmasiList.length,
     totalRefund: terkonfirmasiList.reduce(
-      (acc, cur) => acc + Number(cur.locked_price ?? cur.price ?? 0),
+      (acc, cur) => acc + Number(cur.amount ?? cur.price_snapshot ?? 0),
       0
     ),
     menungguReviewBayarCount: apps.filter((p) =>
       statusMenungguReviewBayar.includes(String(p.status || '').toLowerCase())
     ).length,
-    sedangDiverifikasiCount: pays.filter((pay) =>
-      statusVerifikasi.includes(String(pay.status || '').toLowerCase())
+    sedangDiverifikasiCount: apps.filter(
+      (p) => String(p.status || '').toLowerCase() === 'payment_review'
     ).length,
   };
 
@@ -142,7 +148,9 @@ export async function getServerSideProps(context) {
       acara,
       acaraSaya: acaraSaya || [],
       member,
-      profil: profil || { full_name: 'Ketua', email: claims.email || '' },
+      profil: profil
+        ? { ...profil, email: claims.email || '' }
+        : { full_name: 'Ketua', email: claims.email || '' },
       jumlahDisetujui,
       ringkasanBatal,
     },
@@ -168,37 +176,33 @@ export default function AcaraKontakPage({
 
   const [form, setForm] = useState({
     name: acaraAwal.name || '',
-    location: acaraAwal.location || acaraAwal.venue || '',
+    location: acaraAwal.location || '',
     start_date: toInputDate(acaraAwal.start_date),
     end_date: toInputDate(acaraAwal.end_date),
-    registration_open: toInputDateTime(
-      acaraAwal.registration_open || acaraAwal.registration_start
-    ),
-    registration_deadline: toInputDateTime(
-      acaraAwal.registration_deadline ||
-        acaraAwal.registration_closes_at ||
-        acaraAwal.registration_end
-    ),
-    bank_name: acaraAwal.bank_name || '',
-    bank_account_number:
-      acaraAwal.bank_account_number || acaraAwal.account_number || '',
-    bank_account_name:
-      acaraAwal.bank_account_name || acaraAwal.account_holder || '',
-    payment_deadline_label:
-      acaraAwal.payment_deadline_label || '2 × 24 jam sejak disetujui',
-    cancellation_policy:
-      acaraAwal.cancellation_policy ||
+    registration_opens_at: toInputDateTime(acaraAwal.registration_opens_at),
+    registration_closes_at: toInputDateTime(acaraAwal.registration_closes_at),
+    payment_bank: acaraAwal.payment_bank || '',
+    payment_account_no: acaraAwal.payment_account_no || '',
+    payment_account_name: acaraAwal.payment_account_name || '',
+    payment_deadline_label: '2 × 24 jam sejak disetujui',
+    payment_instructions:
+      acaraAwal.payment_instructions ||
       'Tidak ada pengembalian dana jika tenant mengundurkan diri. Pengembalian penuh jika panitia membatalkan acara.',
     contact_name: acaraAwal.contact_name || '',
-    contact_whatsapp:
-      acaraAwal.contact_whatsapp || acaraAwal.contact_phone || '',
+    contact_whatsapp: acaraAwal.contact_whatsapp || '',
     contact_email: acaraAwal.contact_email || '',
     service_hours:
       acaraAwal.service_hours || 'Senin–Jumat, 09.00–17.00',
+    signer_name: acaraAwal.signer_name || '',
+    signer_title: acaraAwal.signer_title || '',
   });
 
   const [sedangSimpan, setSedangSimpan] = useState(false);
   const [sedangUbahStatus, setSedangUbahStatus] = useState(false);
+  const [sedangUnggahDokumen, setSedangUnggahDokumen] = useState({
+    ttd: false,
+    cap: false,
+  });
   const [modalKonfirmasiStatus, setModalKonfirmasiStatus] = useState(null);
   const [alasanBatal, setAlasanBatal] = useState('');
   const [konfirmasiKetikBatal, setKonfirmasiKetikBatal] = useState('');
@@ -206,13 +210,13 @@ export default function AcaraKontakPage({
 
   const statusSaatIni = String(acara.status || 'draft').toLowerCase();
   const isDraft = statusSaatIni === 'draft';
-  const isPublished = ['published', 'active', 'open'].includes(statusSaatIni);
-  const isCompleted = ['completed', 'finished', 'closed'].includes(statusSaatIni);
+  const isPublished = statusSaatIni === 'published';
+  const isCompleted = statusSaatIni === 'finished';
   const isCancelled = statusSaatIni === 'cancelled';
 
-  const denahTerkunci = jumlahDisetujui > 0 || Boolean(acara.is_map_locked);
+  const denahTerkunci = jumlahDisetujui > 0 || Boolean(acara.first_approved_at);
   const tanggalTerbit = formatTanggalPendek(
-    acara.published_at || acara.created_at
+    acara.first_published_at || acara.created_at
   );
 
   const bisaKonfirmasiBatal = useMemo(() => {
@@ -248,21 +252,22 @@ export default function AcaraKontakPage({
         location: form.location.trim(),
         start_date: form.start_date || null,
         end_date: form.end_date || null,
-        registration_open: form.registration_open
-          ? new Date(form.registration_open).toISOString()
+        registration_opens_at: form.registration_opens_at
+          ? new Date(form.registration_opens_at).toISOString()
           : null,
-        registration_deadline: form.registration_deadline
-          ? new Date(form.registration_deadline).toISOString()
+        registration_closes_at: form.registration_closes_at
+          ? new Date(form.registration_closes_at).toISOString()
           : null,
-        bank_name: form.bank_name.trim(),
-        bank_account_number: form.bank_account_number.trim(),
-        bank_account_name: form.bank_account_name.trim(),
-        payment_deadline_label: form.payment_deadline_label.trim(),
-        cancellation_policy: form.cancellation_policy.trim(),
-        contact_name: form.contact_name.trim(),
-        contact_whatsapp: form.contact_whatsapp.trim(),
-        contact_email: form.contact_email.trim(),
-        service_hours: form.service_hours.trim(),
+        payment_bank: form.payment_bank.trim() || null,
+        payment_account_no: form.payment_account_no.trim() || null,
+        payment_account_name: form.payment_account_name.trim() || null,
+        payment_instructions: form.payment_instructions.trim() || null,
+        contact_name: form.contact_name.trim() || null,
+        contact_whatsapp: form.contact_whatsapp.trim() || null,
+        contact_email: form.contact_email.trim() || null,
+        service_hours: form.service_hours.trim() || null,
+        signer_name: form.signer_name.trim() || null,
+        signer_title: form.signer_title.trim() || null,
       };
 
       const { data, error } = await supabase
@@ -289,6 +294,66 @@ export default function AcaraKontakPage({
     }
   }
 
+  async function handleUnggahDokumenSurat(jenis, file) {
+    if (!bolehKelola || !file || isCancelled) return;
+
+    const errCek = cekFile(BUCKET.DOKUMEN_ACARA, file);
+    if (errCek) {
+      setPesan({ jenis: 'error', teks: errCek });
+      return;
+    }
+    if (file.type !== 'image/png') {
+      setPesan({
+        jenis: 'error',
+        teks: 'Format file harus PNG (latar transparan).',
+      });
+      return;
+    }
+
+    setSedangUnggahDokumen((prev) => ({ ...prev, [jenis]: true }));
+    setPesan(null);
+
+    try {
+      const supabase = createClient();
+      const filePath =
+        jenis === 'ttd'
+          ? PATH.ttd(acara.id, file)
+          : PATH.cap(acara.id, file);
+
+      const { error: uploadErr } = await supabase.storage
+        .from(BUCKET.DOKUMEN_ACARA)
+        .upload(filePath, file, { upsert: true });
+
+      if (uploadErr) throw uploadErr;
+
+      const kolom = jenis === 'ttd' ? 'signature_path' : 'stamp_path';
+      const { data, error: updErr } = await supabase
+        .from('events')
+        .update({ [kolom]: filePath })
+        .eq('id', acara.id)
+        .select('*')
+        .single();
+
+      if (updErr) throw updErr;
+      if (data) setAcara(data);
+
+      setPesan({
+        jenis: 'sukses',
+        teks:
+          jenis === 'ttd'
+            ? 'Gambar tanda tangan berhasil diunggah.'
+            : 'Gambar cap panitia berhasil diunggah.',
+      });
+    } catch (err) {
+      setPesan({
+        jenis: 'error',
+        teks: err.message || 'Gagal mengunggah dokumen surat.',
+      });
+    } finally {
+      setSedangUnggahDokumen((prev) => ({ ...prev, [jenis]: false }));
+    }
+  }
+
   async function handleUbahStatus(statusBaru) {
     if (!bolehKelola) return;
 
@@ -297,59 +362,39 @@ export default function AcaraKontakPage({
 
     try {
       const supabase = createClient();
+      let updatedEvent = null;
 
       if (statusBaru === 'cancelled') {
         const alasan = alasanBatal.trim();
-
-        // Panggil RPC cancel_event jika tersedia di backend
-        const { error: rpcErr } = await supabase.rpc('cancel_event', {
+        const { data, error: rpcErr } = await supabase.rpc('cancel_event', {
           p_event_id: acara.id,
           p_reason: alasan,
         });
-
-        if (rpcErr) {
-          const { error: updErr } = await supabase
-            .from('events')
-            .update({
-              status: 'cancelled',
-              cancellation_reason: alasan,
-              cancelled_at: new Date().toISOString(),
-            })
-            .eq('id', acara.id);
-
-          if (updErr) throw updErr;
-
-          if (ringkasanBatal.terkonfirmasiCount > 0) {
-            await supabase
-              .from('applications')
-              .update({ status: 'waiting_refund' })
-              .eq('event_id', acara.id)
-              .in('status', ['paid', 'confirmed', 'completed']);
-          }
-        }
-
-        setAcara((prev) => ({
-          ...prev,
-          status: 'cancelled',
-          cancellation_reason: alasan,
-        }));
+        if (rpcErr) throw rpcErr;
+        updatedEvent = data;
+      } else if (statusBaru === 'published') {
+        const { data, error: rpcErr } = await supabase.rpc('publish_event', {
+          p_event_id: acara.id,
+        });
+        if (rpcErr) throw rpcErr;
+        updatedEvent = data;
+      } else if (statusBaru === 'draft') {
+        const { data, error: rpcErr } = await supabase.rpc('revert_to_draft', {
+          p_event_id: acara.id,
+        });
+        if (rpcErr) throw rpcErr;
+        updatedEvent = data;
+      } else if (statusBaru === 'finished') {
+        const { data, error: rpcErr } = await supabase.rpc('finish_event', {
+          p_event_id: acara.id,
+        });
+        if (rpcErr) throw rpcErr;
+        updatedEvent = data;
       } else {
-        const updateFields = { status: statusBaru };
-        if (statusBaru === 'published' && !acara.published_at) {
-          updateFields.published_at = new Date().toISOString();
-        }
-
-        const { data, error } = await supabase
-          .from('events')
-          .update(updateFields)
-          .eq('id', acara.id)
-          .select('*')
-          .single();
-
-        if (error) throw error;
-        if (data) setAcara(data);
+        throw new Error(`Status tujuan tidak dikenal: ${statusBaru}`);
       }
 
+      if (updatedEvent) setAcara(updatedEvent);
       setModalKonfirmasiStatus(null);
       setAlasanBatal('');
       setKonfirmasiKetikBatal('');
@@ -360,7 +405,7 @@ export default function AcaraKontakPage({
             ? 'Status acara dikembalikan ke Draf.'
             : statusBaru === 'published'
             ? 'Acara berhasil diterbitkan ke publik.'
-            : statusBaru === 'completed'
+            : statusBaru === 'finished'
             ? 'Acara ditandai Selesai. Halaman feedback & evaluasi kini terbuka.'
             : `${form.name} telah dibatalkan. ${ringkasanBatal.terkonfirmasiCount} reservasi terkonfirmasi berstatus Menunggu Refund.`,
       });
@@ -508,9 +553,9 @@ export default function AcaraKontakPage({
                     <input
                       type="datetime-local"
                       disabled={!bolehKelola || isCancelled}
-                      value={form.registration_open}
+                      value={form.registration_opens_at}
                       onChange={(e) =>
-                        ubahField('registration_open', e.target.value)
+                        ubahField('registration_opens_at', e.target.value)
                       }
                       className={`${inputClass} [color-scheme:dark]`}
                     />
@@ -521,9 +566,9 @@ export default function AcaraKontakPage({
                     <input
                       type="datetime-local"
                       disabled={!bolehKelola || isCancelled}
-                      value={form.registration_deadline}
+                      value={form.registration_closes_at}
                       onChange={(e) =>
-                        ubahField('registration_deadline', e.target.value)
+                        ubahField('registration_closes_at', e.target.value)
                       }
                       className={`${inputClass} [color-scheme:dark]`}
                     />
@@ -543,8 +588,8 @@ export default function AcaraKontakPage({
                     <input
                       type="text"
                       disabled={!bolehKelola || isCancelled}
-                      value={form.bank_name}
-                      onChange={(e) => ubahField('bank_name', e.target.value)}
+                      value={form.payment_bank}
+                      onChange={(e) => ubahField('payment_bank', e.target.value)}
                       placeholder="Bank Mandiri"
                       className={inputClass}
                     />
@@ -555,9 +600,9 @@ export default function AcaraKontakPage({
                     <input
                       type="text"
                       disabled={!bolehKelola || isCancelled}
-                      value={form.bank_account_number}
+                      value={form.payment_account_no}
                       onChange={(e) =>
-                        ubahField('bank_account_number', e.target.value)
+                        ubahField('payment_account_no', e.target.value)
                       }
                       placeholder="123-00-0000000-0"
                       className={inputClass}
@@ -569,9 +614,9 @@ export default function AcaraKontakPage({
                     <input
                       type="text"
                       disabled={!bolehKelola || isCancelled}
-                      value={form.bank_account_name}
+                      value={form.payment_account_name}
                       onChange={(e) =>
-                        ubahField('bank_account_name', e.target.value)
+                        ubahField('payment_account_name', e.target.value)
                       }
                       placeholder="Panitia Bazar Kampus 2026"
                       className={inputClass}
@@ -582,11 +627,9 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Tenggat unggah bukti</label>
                     <input
                       type="text"
+                      readOnly
                       disabled={!bolehKelola || isCancelled}
                       value={form.payment_deadline_label}
-                      onChange={(e) =>
-                        ubahField('payment_deadline_label', e.target.value)
-                      }
                       placeholder="2 × 24 jam sejak disetujui"
                       className={inputClass}
                     />
@@ -602,12 +645,97 @@ export default function AcaraKontakPage({
                   <textarea
                     rows={2}
                     disabled={!bolehKelola || isCancelled}
-                    value={form.cancellation_policy}
+                    value={form.payment_instructions}
                     onChange={(e) =>
-                      ubahField('cancellation_policy', e.target.value)
+                      ubahField('payment_instructions', e.target.value)
                     }
                     className="w-full bg-transparent text-xs text-[#E8E3DA] leading-relaxed focus:outline-none resize-none"
                   />
+                </div>
+              </section>
+
+              {/* Kartu 2b: Tanda tangan & cap surat (K02) */}
+              <section className="bg-[#181715] rounded-2xl border border-[#2A2825] p-6 space-y-5">
+                <h2 className="text-base font-bold text-[#F5F2EC]">
+                  Tanda tangan &amp; cap surat
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className={labelClass}>Nama penandatangan</label>
+                    <input
+                      type="text"
+                      disabled={!bolehKelola || isCancelled}
+                      value={form.signer_name}
+                      onChange={(e) => ubahField('signer_name', e.target.value)}
+                      placeholder="Dimas Prasetyo"
+                      className={inputClass}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Jabatan penandatangan</label>
+                    <input
+                      type="text"
+                      disabled={!bolehKelola || isCancelled}
+                      value={form.signer_title}
+                      onChange={(e) => ubahField('signer_title', e.target.value)}
+                      placeholder="Ketua Panitia, Bazar Kampus 2027"
+                      className={inputClass}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>
+                      Tanda tangan (PNG, maks 1 MB)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/png"
+                      disabled={
+                        !bolehKelola || isCancelled || sedangUnggahDokumen.ttd
+                      }
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleUnggahDokumenSurat('ttd', file);
+                        e.target.value = '';
+                      }}
+                      className={inputClass}
+                    />
+                    <p className="text-[11px] text-[#8C857B] mt-1.5">
+                      {sedangUnggahDokumen.ttd
+                        ? 'Mengunggah tanda tangan...'
+                        : acara.signature_path
+                        ? `Sudah diunggah (${acara.signature_path})`
+                        : 'Belum diunggah (surat terbit tanpa gambar tanda tangan)'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>
+                      Cap panitia (PNG, maks 1 MB)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/png"
+                      disabled={
+                        !bolehKelola || isCancelled || sedangUnggahDokumen.cap
+                      }
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleUnggahDokumenSurat('cap', file);
+                        e.target.value = '';
+                      }}
+                      className={inputClass}
+                    />
+                    <p className="text-[11px] text-[#8C857B] mt-1.5">
+                      {sedangUnggahDokumen.cap
+                        ? 'Mengunggah cap panitia...'
+                        : acara.stamp_path
+                        ? `Sudah diunggah (${acara.stamp_path})`
+                        : 'Belum diunggah (memakai cap buatan sistem)'}
+                    </p>
+                  </div>
                 </div>
               </section>
             </div>
@@ -816,7 +944,7 @@ export default function AcaraKontakPage({
                         type="button"
                         onClick={() =>
                           setModalKonfirmasiStatus({
-                            status: 'completed',
+                            status: 'finished',
                             judul: 'Tandai Acara Selesai?',
                             deskripsi:
                               'Pendaftaran dan transaksi baru akan ditutup, dan halaman feedback & evaluasi pasca-acara akan dibuka.',
@@ -854,9 +982,9 @@ export default function AcaraKontakPage({
                 {isCancelled && (
                   <div className="p-3.5 rounded-xl bg-[#331B1C] border border-[#592B2D] text-xs text-[#F28B8B]">
                     Acara ini telah dibatalkan.
-                    {acara.cancellation_reason && (
+                    {acara.cancelled_reason && (
                       <span className="block text-[11px] text-[#E6A1A1] mt-1">
-                        Alasan: {acara.cancellation_reason}
+                        Alasan: {acara.cancelled_reason}
                       </span>
                     )}
                   </div>
@@ -870,7 +998,7 @@ export default function AcaraKontakPage({
         {/* MODAL 1: KONFIRMASI TANDAI SELESAI                                */}
         {/* ================================================================= */}
         {modalKonfirmasiStatus &&
-          modalKonfirmasiStatus.status === 'completed' && (
+          modalKonfirmasiStatus.status === 'finished' && (
             <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
               <div className="bg-[#191816] border border-[#2B2927] rounded-2xl max-w-md w-full p-6 space-y-4 text-[#F3EFEA]">
                 <h3 className="text-base font-bold">
@@ -890,7 +1018,7 @@ export default function AcaraKontakPage({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleUbahStatus('completed')}
+                    onClick={() => handleUbahStatus('finished')}
                     disabled={sedangUbahStatus}
                     className="px-4 py-2 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold disabled:opacity-40"
                   >

@@ -7,7 +7,7 @@ import { createClient } from '@/lib/supabase/component';
 import { BUCKET } from '@/lib/storage';
 
 const STATUS_MENUNGGU = ['pending', 'submitted', 'under_review', 'waiting_review'];
-const STATUS_DISETUJUI = ['approved', 'accepted', 'paid', 'confirmed', 'completed'];
+const STATUS_DISETUJUI = ['approved', 'accepted', 'awaiting_payment', 'payment_review', 'paid', 'confirmed', 'completed'];
 const STATUS_DITOLAK = ['rejected', 'declined'];
 
 const PRESET_ALASAN_TOLAK = [
@@ -72,10 +72,13 @@ export async function getServerSideProps(context) {
   const { eventId } = context.params;
   const userId = claims.sub;
 
-  const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: acaraSaya, error: errAcaraSaya },
+  ] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
@@ -83,6 +86,13 @@ export async function getServerSideProps(context) {
       .select('role, can_edit_map, can_verify_payment, events(id, slug, name, status)')
       .eq('user_id', userId),
   ]);
+
+  if (errProfil) {
+    console.error('[pengajuan] Gagal memuat profil ketua:', errProfil);
+  }
+  if (errAcaraSaya) {
+    console.error('[pengajuan] Gagal memuat daftar acara saya:', errAcaraSaya);
+  }
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
@@ -94,6 +104,9 @@ export async function getServerSideProps(context) {
     : await queryAcara.eq('slug', eventId).single();
 
   if (errAcara || !acara) {
+    if (errAcara) {
+      console.error('[pengajuan] Gagal memuat acara:', errAcara);
+    }
     return { notFound: true };
   }
 
@@ -109,7 +122,7 @@ export async function getServerSideProps(context) {
     };
   }
 
-  const { data: daftarPengajuan } = await supabase
+  const { data: daftarPengajuan, error: errPengajuan } = await supabase
     .from('applications')
     .select(
       `
@@ -119,13 +132,16 @@ export async function getServerSideProps(context) {
         code,
         w_pct,
         h_pct,
-        price,
-        status
+        price
       )
     `
     )
     .eq('event_id', acara.id)
     .order('created_at', { ascending: true });
+
+  if (errPengajuan) {
+    console.error('[pengajuan] Gagal memuat daftar pengajuan:', errPengajuan);
+  }
 
   const pengajuanAktif = (daftarPengajuan || []).filter(
     (p) => !['cancelled', 'withdrawn'].includes(String(p.status || '').toLowerCase())
@@ -134,46 +150,83 @@ export async function getServerSideProps(context) {
   const vendorIds = Array.from(
     new Set(
       pengajuanAktif
-        .map((p) => p.vendor_id || p.user_id)
+        .map((p) => p.tenant_id || p.vendor_id || p.user_id)
         .filter(Boolean)
     )
   );
 
   let mapProfilVendor = {};
   let mapRiwayatVendor = {};
+  let mapReviewFlags = {};
 
   if (vendorIds.length > 0) {
-    const [{ data: profilVendors }, { data: riwayatLain }] = await Promise.all([
+    const [
+      { data: profilVendors, error: errProfilVendors },
+      { data: riwayatLain, error: errRiwayatLain },
+    ] = await Promise.all([
       supabase
         .from('profiles')
-        .select('id, full_name, phone, email')
+        .select('id, full_name, phone_wa')
         .in('id', vendorIds),
       supabase
         .from('applications')
-        .select('id, vendor_id, user_id, status, review_note, events(name)')
+        .select('id, tenant_id, status, events(name), tenant_evaluations(attendance, cleanliness, compliance, incident)')
         .neq('event_id', acara.id)
-        .in('status', ['completed', 'paid', 'approved']),
+        .in('tenant_id', vendorIds)
+        .in('status', ['confirmed']),
     ]);
+
+    if (errProfilVendors) {
+      console.error('[pengajuan] Gagal memuat profil tenant:', errProfilVendors);
+    }
+    if (errRiwayatLain) {
+      console.error('[pengajuan] Gagal memuat riwayat tenant:', errRiwayatLain);
+    }
 
     (profilVendors || []).forEach((pv) => {
       mapProfilVendor[pv.id] = pv;
     });
 
     (riwayatLain || []).forEach((r) => {
-      const uid = r.vendor_id || r.user_id;
+      const uid = r.tenant_id;
       if (!uid || !vendorIds.includes(uid)) return;
       if (!mapRiwayatVendor[uid]) mapRiwayatVendor[uid] = [];
+      const ev = Array.isArray(r.tenant_evaluations)
+        ? r.tenant_evaluations[0]
+        : r.tenant_evaluations;
+      const catatanEv = ev
+        ? `Evaluasi: ${ev.attendance}, kebersihan ${ev.cleanliness}, kepatuhan ${ev.compliance}${ev.incident ? ` (${ev.incident})` : ''}.`
+        : null;
       mapRiwayatVendor[uid].push({
         eventName: r.events?.name || 'Acara sebelumnya',
-        note: r.review_note || null,
+        note: catatanEv,
       });
     });
   }
 
+  if (member.role === 'ketua') {
+    const { data: reviewFlags, error: errReviewFlags } = await supabase.rpc('tenant_review_flags', {
+      p_event_id: acara.id,
+    });
+    if (errReviewFlags) {
+      console.error('[pengajuan] Gagal memuat tenant_review_flags:', errReviewFlags);
+    }
+    (reviewFlags || []).forEach((flag) => {
+      mapReviewFlags[flag.tenant_id] = {
+        needs_review: Boolean(flag.needs_review),
+        verified_reports: Number(flag.verified_reports) || 0,
+      };
+    });
+  }
+
   const pengajuanLengkap = pengajuanAktif.map((p) => {
-    const uid = p.vendor_id || p.user_id;
+    const uid = p.tenant_id || p.vendor_id || p.user_id;
     const profilPemilik = (uid && mapProfilVendor[uid]) || {};
     const riwayat = (uid && mapRiwayatVendor[uid]) || [];
+    const flagReview = (uid && mapReviewFlags[uid]) || {
+      needs_review: false,
+      verified_reports: 0,
+    };
 
     return {
       ...p,
@@ -185,6 +238,7 @@ export async function getServerSideProps(context) {
       owner_phone:
         p.phone ||
         p.contact_phone ||
+        profilPemilik.phone_wa ||
         profilPemilik.phone ||
         '-',
       business_name:
@@ -198,8 +252,10 @@ export async function getServerSideProps(context) {
         p.product_description ||
         'Tidak ada deskripsi usaha yang dilampirkan.',
       locked_price:
-        p.locked_price ?? p.price ?? p.booths?.price ?? 0,
+        p.locked_price ?? p.price_snapshot ?? p.price ?? p.booths?.price ?? 0,
       riwayat_tenant: riwayat,
+      needs_review: flagReview.needs_review,
+      verified_reports: flagReview.verified_reports,
     };
   });
 
@@ -208,7 +264,9 @@ export async function getServerSideProps(context) {
       acara,
       acaraSaya: acaraSaya || [],
       member,
-      profil: profil || { full_name: 'Ketua', email: claims.email || '' },
+      profil: profil
+        ? { ...profil, email: claims.email || '' }
+        : { full_name: 'Ketua', email: claims.email || '' },
       pengajuanAwal: pengajuanLengkap,
     },
   };
@@ -334,41 +392,22 @@ export default function PengajuanPage({
     try {
       const supabase = createClient();
 
-      const { error: rpcErr } = await supabase.rpc('review_application', {
-        p_application_id: itemTerpilih.id,
-        p_action: 'approve',
-        p_reason: null,
-      });
-
-      if (rpcErr) {
-        const { error: updErr } = await supabase
-          .from('applications')
-          .update({
-            status: 'approved',
-            reviewed_at: new Date().toISOString(),
-          })
-          .eq('id', itemTerpilih.id);
-
-        if (updErr) throw updErr;
-
-        if (itemTerpilih.booth_id) {
-          await supabase
-            .from('applications')
-            .update({
-              status: 'rejected',
-              rejection_reason: 'Booth telah disetujui untuk tenant lain.',
-              reviewed_at: new Date().toISOString(),
-            })
-            .eq('event_id', acara.id)
-            .eq('booth_id', itemTerpilih.booth_id)
-            .neq('id', itemTerpilih.id)
-            .in('status', STATUS_MENUNGGU);
+      const { data: updatedApp, error: rpcErr } = await supabase.rpc(
+        'approve_application',
+        {
+          p_application_id: itemTerpilih.id,
         }
-      }
+      );
+
+      if (rpcErr) throw rpcErr;
 
       const daftarBaru = daftar.map((item) => {
         if (item.id === itemTerpilih.id) {
-          return { ...item, status: 'approved' };
+          return {
+            ...item,
+            ...(updatedApp || {}),
+            status: updatedApp?.status || 'awaiting_payment',
+          };
         }
         if (
           itemTerpilih.booth_id &&
@@ -378,6 +417,7 @@ export default function PengajuanPage({
           return {
             ...item,
             status: 'rejected',
+            rejected_reason: 'Booth telah disetujui untuk pengaju lain',
             rejection_reason: 'Booth telah disetujui untuk tenant lain.',
           };
         }
@@ -396,7 +436,9 @@ export default function PengajuanPage({
     } catch (err) {
       setPesan({
         jenis: 'error',
-        teks: err.message || 'Gagal menyetujui pengajuan.',
+        teks:
+          err?.message ||
+          'Gagal menyetujui pengajuan. Pastikan acara berstatus Terbit dan pengajuan masih Menunggu Review.',
       });
     } finally {
       setSedangProses(false);
@@ -416,28 +458,25 @@ export default function PengajuanPage({
     try {
       const supabase = createClient();
 
-      const { error: rpcErr } = await supabase.rpc('review_application', {
-        p_application_id: itemTerpilih.id,
-        p_action: 'reject',
-        p_reason: alasan,
-      });
+      const { data: updatedApp, error: rpcErr } = await supabase.rpc(
+        'reject_application',
+        {
+          p_application_id: itemTerpilih.id,
+          p_reason: alasan,
+        }
+      );
 
-      if (rpcErr) {
-        const { error: updErr } = await supabase
-          .from('applications')
-          .update({
-            status: 'rejected',
-            rejection_reason: alasan,
-            reviewed_at: new Date().toISOString(),
-          })
-          .eq('id', itemTerpilih.id);
-
-        if (updErr) throw updErr;
-      }
+      if (rpcErr) throw rpcErr;
 
       const daftarBaru = daftar.map((item) =>
         item.id === itemTerpilih.id
-          ? { ...item, status: 'rejected', rejection_reason: alasan }
+          ? {
+              ...item,
+              ...(updatedApp || {}),
+              status: updatedApp?.status || 'rejected',
+              rejected_reason: updatedApp?.rejected_reason ?? alasan,
+              rejection_reason: alasan,
+            }
           : item
       );
 
@@ -457,7 +496,9 @@ export default function PengajuanPage({
     } catch (err) {
       setPesan({
         jenis: 'error',
-        teks: err.message || 'Gagal menolak pengajuan.',
+        teks:
+          err?.message ||
+          'Gagal menolak pengajuan. Pastikan acara berstatus Terbit dan pengajuan masih Menunggu Review.',
       });
     } finally {
       setSedangProses(false);
@@ -664,9 +705,6 @@ export default function PengajuanPage({
                     const konflikGanda =
                       tabAktif === 'pending' &&
                       (konflikBoothMap[bId]?.items?.length || 0) > 1;
-                    const isFirstInConflict =
-                      konflikGanda &&
-                      konflikBoothMap[bId].items[0]?.id === item.id;
 
                     return (
                       <button
@@ -684,7 +722,7 @@ export default function PengajuanPage({
                           <p className="text-xs text-[#8C857B] mt-0.5">
                             {item.owner_name}
                           </p>
-                          {isFirstInConflict && (
+                          {item.needs_review && (
                             <span className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-0.5 rounded-full bg-[#361D1E] text-[#F28B8B] text-[11px] font-semibold">
                               <span className="w-1.5 h-1.5 rounded-full bg-[#E05252]" />
                               Perlu Ditinjau
@@ -884,12 +922,12 @@ export default function PengajuanPage({
 
                   {/* Alasan Penolakan (jika tab Ditolak) */}
                   {kategoriTerpilih === 'rejected' &&
-                    itemTerpilih.rejection_reason && (
+                    (itemTerpilih.rejected_reason || itemTerpilih.rejection_reason) && (
                       <div className="p-3.5 rounded-2xl bg-[#2A1818] border border-[#522828] text-[11px] text-[#E6A1A1] leading-relaxed">
                         <span className="font-bold block mb-0.5">
                           Alasan penolakan:
                         </span>
-                        {itemTerpilih.rejection_reason}
+                        {itemTerpilih.rejected_reason || itemTerpilih.rejection_reason}
                       </div>
                     )}
 

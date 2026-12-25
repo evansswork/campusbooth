@@ -39,10 +39,13 @@ export async function getServerSideProps(context) {
   const { eventId } = context.params;
   const userId = claims.sub;
 
-  const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: acaraSaya, error: errAcaraSaya },
+  ] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
@@ -50,6 +53,13 @@ export async function getServerSideProps(context) {
       .select('role, can_edit_map, can_verify_payment, events(id, slug, name, status)')
       .eq('user_id', userId),
   ]);
+
+  if (errProfil) {
+    console.error('[evaluasi] Gagal memuat profil:', errProfil);
+  }
+  if (errAcaraSaya) {
+    console.error('[evaluasi] Gagal memuat acaraSaya:', errAcaraSaya);
+  }
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
@@ -61,6 +71,9 @@ export async function getServerSideProps(context) {
     : await queryAcara.eq('slug', eventId).single();
 
   if (errAcara || !acara) {
+    if (errAcara) {
+      console.error('[evaluasi] Gagal memuat acara:', errAcara);
+    }
     return { notFound: true };
   }
 
@@ -76,12 +89,22 @@ export async function getServerSideProps(context) {
     };
   }
 
+  if (member.role !== 'ketua') {
+    return {
+      redirect: {
+        destination: `/ketua/acara/${acara.slug || acara.id}`,
+        permanent: false,
+      },
+    };
+  }
+
   // Ambil semua booth di acara ini (agar denah lengkap terlihat) & pengajuan terkonfirmasi
   const [
-    { data: semuaBooth },
-    { data: daftarPengajuan },
-    { data: daftarFeedback },
-    { data: daftarEvaluasi },
+    { data: semuaBooth, error: errBooth },
+    { data: daftarPengajuan, error: errPengajuan },
+    { data: daftarFeedback, error: errFeedback },
+    { data: daftarPembatasan, error: errPembatasan },
+    { data: daftarLaporan, error: errLaporan },
   ] = await Promise.all([
     supabase
       .from('booths')
@@ -96,9 +119,6 @@ export async function getServerSideProps(context) {
         booths (
           id,
           code,
-          size,
-          width,
-          height,
           w_pct,
           h_pct,
           x_pct,
@@ -107,36 +127,68 @@ export async function getServerSideProps(context) {
       `
       )
       .eq('event_id', acara.id)
-      .in('status', ['paid', 'confirmed', 'completed'])
+      .in('status', ['confirmed'])
       .order('created_at', { ascending: true }),
-    supabase.from('event_feedbacks').select('*').eq('event_id', acara.id),
-    supabase.from('tenant_evaluations').select('*').eq('event_id', acara.id),
+    supabase.from('event_feedback').select('*').eq('event_id', acara.id),
+    supabase.from('event_restrictions').select('*').eq('event_id', acara.id),
+    supabase.from('cross_event_reports').select('*').eq('source_event_id', acara.id),
   ]);
 
+  if (errBooth) console.error('[evaluasi] Gagal memuat booths:', errBooth);
+  if (errPengajuan) console.error('[evaluasi] Gagal memuat applications:', errPengajuan);
+  if (errFeedback) console.error('[evaluasi] Gagal memuat event_feedback:', errFeedback);
+  if (errPembatasan) console.error('[evaluasi] Gagal memuat event_restrictions:', errPembatasan);
+  if (errLaporan) console.error('[evaluasi] Gagal memuat cross_event_reports:', errLaporan);
+
   const apps = daftarPengajuan || [];
+  const appIds = apps.map((a) => a.id).filter(Boolean);
+
+  const { data: daftarEvaluasi, error: errEvaluasi } =
+    appIds.length > 0
+      ? await supabase
+          .from('tenant_evaluations')
+          .select('*')
+          .in('application_id', appIds)
+      : { data: [], error: null };
+
+  if (errEvaluasi) {
+    console.error('[evaluasi] Gagal memuat tenant_evaluations:', errEvaluasi);
+  }
+
   const tenantIds = Array.from(
-    new Set(apps.map((a) => a.tenant_id || a.user_id).filter(Boolean))
+    new Set(apps.map((a) => a.tenant_id).filter(Boolean))
   );
 
   let mapProfil = new Map();
   let mapRiwayatBazar = new Map();
 
   if (tenantIds.length > 0) {
-    const [{ data: profilTenants }, { data: riwayatSemua }] = await Promise.all([
+    const [
+      { data: profilTenants, error: errProfilTenants },
+      { data: riwayatSemua, error: errRiwayatSemua },
+    ] = await Promise.all([
       supabase
         .from('profiles')
-        .select('id, full_name, phone')
+        .select('id, full_name, phone_wa')
         .in('id', tenantIds),
       supabase
         .from('applications')
-        .select('id, tenant_id, user_id, status')
-        .in('status', ['paid', 'confirmed', 'completed']),
+        .select('id, tenant_id, status')
+        .in('tenant_id', tenantIds)
+        .in('status', ['confirmed']),
     ]);
+
+    if (errProfilTenants) {
+      console.error('[evaluasi] Gagal memuat profil tenant:', errProfilTenants);
+    }
+    if (errRiwayatSemua) {
+      console.error('[evaluasi] Gagal memuat riwayat tenant:', errRiwayatSemua);
+    }
 
     (profilTenants || []).forEach((pt) => mapProfil.set(pt.id, pt));
 
     (riwayatSemua || []).forEach((r) => {
-      const uid = r.tenant_id || r.user_id;
+      const uid = r.tenant_id;
       if (!uid) return;
       mapRiwayatBazar.set(uid, (mapRiwayatBazar.get(uid) || 0) + 1);
     });
@@ -148,6 +200,12 @@ export async function getServerSideProps(context) {
   const mapEvaluasi = new Map(
     (daftarEvaluasi || []).map((e) => [e.application_id, e])
   );
+  const mapPembatasan = new Map(
+    (daftarPembatasan || []).map((r) => [r.tenant_id, r])
+  );
+  const mapLaporan = new Map(
+    (daftarLaporan || []).map((l) => [l.tenant_id, l])
+  );
 
   const lebarLahan = Number(acara.area_width_m) || 40;
   const panjangLahan = Number(acara.area_length_m) || 25;
@@ -155,12 +213,15 @@ export async function getServerSideProps(context) {
   const items = apps.map((app) => {
     const fb = mapFeedback.get(app.id) || {};
     const ev = mapEvaluasi.get(app.id) || {};
-    const uid = app.tenant_id || app.user_id || null;
+    const uid = app.tenant_id || null;
     const profilPemilik = (uid && mapProfil.get(uid)) || {};
+    const pembatasan = (uid && mapPembatasan.get(uid)) || null;
+    const laporan = (uid && mapLaporan.get(uid)) || null;
 
     const crowdRating =
       fb.crowd_rating ?? app.crowd_rating ?? app.feedback_crowd ?? null;
     const facilityRating =
+      fb.location_rating ??
       fb.facility_rating ??
       app.facility_rating ??
       app.feedback_facility ??
@@ -218,15 +279,15 @@ export async function getServerSideProps(context) {
       management_rating:
         managementRating !== null ? Number(managementRating) : null,
       suggestion,
-      attendance: ev.attendance || app.eval_attendance || 'tepat_waktu',
-      cleanliness: ev.cleanliness || app.eval_cleanliness || 'baik',
-      compliance: ev.compliance || app.eval_compliance || 'patuh',
-      incident_note: ev.incident_note || app.eval_incident_note || '',
-      restrict_future: Boolean(ev.restrict_future || app.eval_restrict_future),
-      restrict_reason: ev.restrict_reason || app.eval_restrict_reason || '',
-      report_superadmin: Boolean(
-        ev.report_superadmin || app.eval_report_superadmin
-      ),
+      attendance: ev.attendance || 'hadir',
+      cleanliness: ev.cleanliness || 'baik',
+      compliance: ev.compliance || 'baik',
+      incident_note: ev.incident || '',
+      restrict_future: Boolean(pembatasan),
+      was_restricted: Boolean(pembatasan),
+      restrict_reason: pembatasan?.reason || '',
+      report_superadmin: Boolean(laporan),
+      was_reported: Boolean(laporan),
     };
   });
 
@@ -439,6 +500,22 @@ export default function SetelahAcaraPage({
       return;
     }
 
+    const alasanLaporan = String(
+      itemTerpilih.incident_note || itemTerpilih.restrict_reason || ''
+    ).trim();
+
+    if (
+      itemTerpilih.report_superadmin &&
+      !itemTerpilih.was_reported &&
+      alasanLaporan.length < 10
+    ) {
+      setPesan({
+        jenis: 'error',
+        teks: 'Untuk melaporkan ke Superadmin, isi catatan insiden atau alasan pembatasan minimal 10 karakter.',
+      });
+      return;
+    }
+
     setSedangSimpanEval(true);
     setPesan(null);
 
@@ -457,44 +534,60 @@ export default function SetelahAcaraPage({
     try {
       const supabase = createClient();
 
-      // Simpan ke tabel tenant_evaluations (upsert per application_id)
-      const { error: errUpsert } = await supabase
-        .from('tenant_evaluations')
-        .upsert(
-          {
-            event_id: acara.id,
-            application_id: itemTerpilih.application_id,
-            tenant_id: itemTerpilih.tenant_id,
-            ...payloadEval,
-            evaluated_by: profil.id,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'application_id' }
-        );
+      const { error: errEval } = await supabase.rpc('save_evaluation', {
+        p_application_id: itemTerpilih.application_id,
+        p_attendance: payloadEval.attendance,
+        p_cleanliness: payloadEval.cleanliness,
+        p_compliance: payloadEval.compliance,
+        p_incident: payloadEval.incident_note || null,
+        p_follow_up: null,
+      });
 
-      // Fallback simpan langsung ke kolom applications jika tabel tenant_evaluations belum tersedia
-      if (errUpsert) {
-        const { error: errApp } = await supabase
-          .from('applications')
-          .update({
-            eval_attendance: payloadEval.attendance,
-            eval_cleanliness: payloadEval.cleanliness,
-            eval_compliance: payloadEval.compliance,
-            eval_incident_note: payloadEval.incident_note,
-            eval_restrict_future: payloadEval.restrict_future,
-            eval_restrict_reason: payloadEval.restrict_reason,
-            eval_report_superadmin: payloadEval.report_superadmin,
-            evaluated_at: new Date().toISOString(),
-          })
-          .eq('id', itemTerpilih.application_id);
+      if (errEval) throw errEval;
 
-        if (errApp) throw errApp;
+      if (payloadEval.restrict_future && itemTerpilih.tenant_id) {
+        const { error: errRestrict } = await supabase.rpc('restrict_tenant', {
+          p_event_id: acara.id,
+          p_tenant_id: itemTerpilih.tenant_id,
+          p_reason: payloadEval.restrict_reason,
+        });
+        if (errRestrict) throw errRestrict;
+      } else if (
+        !payloadEval.restrict_future &&
+        itemTerpilih.was_restricted &&
+        itemTerpilih.tenant_id
+      ) {
+        const { error: errUnrestrict } = await supabase.rpc('unrestrict_tenant', {
+          p_event_id: acara.id,
+          p_tenant_id: itemTerpilih.tenant_id,
+        });
+        if (errUnrestrict) throw errUnrestrict;
+      }
+
+      if (
+        payloadEval.report_superadmin &&
+        !itemTerpilih.was_reported &&
+        itemTerpilih.tenant_id
+      ) {
+        const { error: errReport } = await supabase.rpc('report_tenant', {
+          p_event_id: acara.id,
+          p_tenant_id: itemTerpilih.tenant_id,
+          p_reason: alasanLaporan,
+        });
+        if (errReport) throw errReport;
       }
 
       setItems((prev) =>
         prev.map((item) =>
           item.application_id === itemTerpilih.application_id
-            ? { ...item, ...payloadEval, is_evaluated: true }
+            ? {
+                ...item,
+                ...payloadEval,
+                is_evaluated: true,
+                was_restricted: payloadEval.restrict_future,
+                was_reported:
+                  item.was_reported || payloadEval.report_superadmin,
+              }
             : item
         )
       );
@@ -1009,7 +1102,7 @@ export default function SetelahAcaraPage({
                     </label>
                     <div className="flex flex-wrap gap-2">
                       {[
-                        { id: 'tepat_waktu', label: 'Tepat waktu' },
+                        { id: 'hadir', label: 'Tepat waktu' },
                         { id: 'terlambat', label: 'Terlambat' },
                         { id: 'tidak_hadir', label: 'Tidak hadir' },
                       ].map((opsi) => {
@@ -1073,9 +1166,9 @@ export default function SetelahAcaraPage({
                     </label>
                     <div className="flex flex-wrap gap-2">
                       {[
-                        { id: 'patuh', label: 'Patuh' },
-                        { id: 'teguran', label: 'Teguran' },
-                        { id: 'pelanggaran', label: 'Pelanggaran' },
+                        { id: 'baik', label: 'Patuh' },
+                        { id: 'cukup', label: 'Teguran' },
+                        { id: 'kurang', label: 'Pelanggaran' },
                       ].map((opsi) => {
                         const aktif = itemTerpilih.compliance === opsi.id;
                         return (

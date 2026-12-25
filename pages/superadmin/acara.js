@@ -35,22 +35,29 @@ export async function getServerSideProps(context) {
     return { redirect: { destination: '/', permanent: false } };
   }
 
-  const [{ data: profil }, { data: events }, { data: ketuaMembers }] =
-    await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, full_name')
-        .eq('id', claims.sub)
-        .single(),
-      supabase
-        .from('events')
-        .select('id, slug, name, location, status, start_date, end_date, created_at')
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('event_members')
-        .select('event_id, user_id, profiles(full_name)')
-        .eq('role', 'ketua'),
-    ]);
+  const [
+    { data: profil, error: errProfil },
+    { data: events, error: errEvents },
+    { data: ketuaMembers, error: errKetua },
+  ] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, full_name')
+      .eq('id', claims.sub)
+      .single(),
+    supabase
+      .from('events')
+      .select('id, slug, name, location, status, start_date, end_date, created_at')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('event_members')
+      .select('event_id, user_id, profiles!event_members_user_id_fkey(full_name)')
+      .eq('role', 'ketua'),
+  ]);
+
+  if (errProfil) console.error('[superadmin/acara] Gagal memuat profil:', errProfil);
+  if (errEvents) console.error('[superadmin/acara] Gagal memuat events:', errEvents);
+  if (errKetua) console.error('[superadmin/acara] Gagal memuat ketuaMembers:', errKetua);
 
   const ketuaMap = {};
   (ketuaMembers || []).forEach((m) => {
