@@ -1,7 +1,7 @@
 // Hero Beranda · editorial Noir & Champagne dengan ilustrasi booth isometrik beranimasi.
 import { statusPendaftaran } from '@/components/KartuAcara'
 import { ButtonLink, Icon, useCountUp } from '@/components/ui'
-import { rupiah, rupiahSingkat, tanggalPendek } from '@/lib/format'
+import { rupiahSingkat, tanggalPendek } from '@/lib/format'
 
 const KLUSTER_BOOTH = [
   { cx: 292, cy: 96, atap: '#3E3A35' },
@@ -276,21 +276,6 @@ export default function HeroBeranda({ acara, acaraUtama, statUtama, boothSorot, 
                 </div>
               </div>
             )}
-
-            {/* Kartu mini mengambang */}
-            <div className="cb-fade-up absolute -bottom-2 left-1 sm:bottom-2 sm:left-6" style={{ animationDelay: '1400ms' }}>
-              <div className="cb-float flex items-center gap-3 rounded-2xl border border-line bg-surface/90 py-2.5 pr-4 pl-2.5 shadow-2xl backdrop-blur" style={{ animationDelay: '-2s' }}>
-                <span className="grid h-10 w-10 place-items-center rounded-xl border border-tersedia/40 bg-tersedia-soft font-display text-sm font-extrabold text-tersedia-ink">
-                  {kode}
-                </span>
-                <span>
-                  <span className="block text-[10px] font-semibold tracking-[0.16em] text-muted uppercase">Booth tersedia</span>
-                  <span className="block font-display text-sm font-bold text-ink">
-                    {rupiah(boothSorot?.price || statUtama.minPrice || 500000)}
-                  </span>
-                </span>
-              </div>
-            </div>
           </div>
         </div>
       </div>
