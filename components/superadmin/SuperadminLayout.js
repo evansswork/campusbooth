@@ -103,13 +103,6 @@ export default function SuperadminLayout({
 
         {/* Profile Footer */}
         <div className="p-4 border-t border-[#262522] space-y-3">
-          <Link
-            href="/"
-            className="inline-flex w-full items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-          >
-            <span>←</span>
-            <span>Kembali ke beranda publik</span>
-          </Link>
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-full bg-[#3A3834] text-[#F2EEE6] flex items-center justify-center text-xs font-bold shrink-0">
               {inisial}
@@ -137,7 +130,16 @@ export default function SuperadminLayout({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-5">{children}</main>
+      <main className="flex-1 p-5">
+        <Link
+          href="/"
+          className="mb-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
+        >
+          <span>←</span>
+          <span>Kembali ke beranda publik</span>
+        </Link>
+        {children}
+      </main>
     </div>
   );
 }

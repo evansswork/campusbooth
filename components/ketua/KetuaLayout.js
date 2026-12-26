@@ -94,10 +94,12 @@ export default function KetuaLayout({
     async function ambilTanggalEvents() {
       try {
         const supabase = createClient();
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('events')
           .select('id, start_date, end_date, status')
           .in('id', idsBelumAdaTanggal);
+
+        if (error) throw error;
 
         if (aktif && Array.isArray(data) && data.length > 0) {
           setPetaTanggalEvents((prev) => {
@@ -108,8 +110,8 @@ export default function KetuaLayout({
             return next;
           });
         }
-      } catch (_) {
-        // Abaikan jika gagal
+      } catch (err) {
+        console.error('[KetuaLayout] Gagal memuat tanggal acara:', err);
       }
     }
 

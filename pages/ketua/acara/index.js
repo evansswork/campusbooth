@@ -101,10 +101,13 @@ export async function getServerSideProps(context) {
   const userId = claims.sub;
 
   // 1. Ambil profil & daftar keanggotaan event_members secara terpisah agar aman dari kegagalan nested join
-  const [{ data: profil }, { data: anggotaAcara }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: anggotaAcara, error: errAnggota },
+  ] = await Promise.all([
     supabase
       .from('profiles')
-      .select('*')
+      .select('id, full_name, phone_wa, created_at')
       .eq('id', userId)
       .single(),
     supabase
@@ -114,6 +117,13 @@ export async function getServerSideProps(context) {
       .order('created_at', { ascending: false }),
   ]);
 
+  if (errProfil) {
+    console.error('[ketua/acara] Gagal memuat profil:', errProfil);
+  }
+  if (errAnggota) {
+    console.error('[ketua/acara] Gagal memuat event_members:', errAnggota);
+  }
+
   const eventIds = [
     ...new Set((anggotaAcara || []).map((m) => m.event_id).filter(Boolean)),
   ];
@@ -121,12 +131,16 @@ export async function getServerSideProps(context) {
   // 2. Ambil detail acara berdasarkan daftar event_id
   let eventsMap = new Map();
   if (eventIds.length > 0) {
-    const { data: daftarEvents } = await supabase
+    const { data: daftarEvents, error: errEvents } = await supabase
       .from('events')
       .select(
         'id, name, slug, status, location, start_date, end_date, created_at'
       )
       .in('id', eventIds);
+
+    if (errEvents) {
+      console.error('[ketua/acara] Gagal memuat events:', errEvents);
+    }
 
     (daftarEvents || []).forEach((ev) => {
       eventsMap.set(ev.id, ev);
@@ -148,13 +162,8 @@ export async function getServerSideProps(context) {
     .filter(Boolean);
 
   // Tentukan apakah akun ini punya wewenang Ketua untuk membuat acara baru
-  const pernahJadiKetua = daftarAcara.some((item) => item.role === 'ketua');
-  const profilKetua =
-    Boolean(claims?.app_metadata?.can_chair) ||
-    profil?.role === 'ketua' ||
-    profil?.is_ketua === true ||
-    profil?.can_create_event === true;
-  const bisaBuatAcara = Boolean(pernahJadiKetua || profilKetua);
+  // Sesuai private.can_chair() di SQL: hanya akun dengan app_metadata.can_chair = true
+  const bisaBuatAcara = Boolean(claims?.app_metadata?.can_chair);
 
   return {
     props: {
@@ -237,49 +246,41 @@ export default function PortalSemuaAcaraPage({
     try {
       const supabase = createClient();
       const slugBaru = buatSlug(form.name);
+      const endDate = form.end_date || form.start_date;
+      const regOpens = form.registration_opens_at
+        ? new Date(form.registration_opens_at).toISOString()
+        : new Date().toISOString();
+      const regCloses = form.registration_closes_at
+        ? new Date(form.registration_closes_at).toISOString()
+        : new Date(`${endDate}T23:59:59`).toISOString();
 
-      const payloadAcara = {
-        name: form.name.trim(),
-        slug: slugBaru,
-        location: form.venue_name.trim() || 'Kampus',
-        description: form.description.trim() || null,
-        start_date: form.start_date,
-        end_date: form.end_date || form.start_date,
-        registration_opens_at: form.registration_opens_at || null,
-        registration_closes_at: form.registration_closes_at || null,
-        payment_bank: form.payment_bank.trim() || null,
-        payment_account_no: form.payment_account_no.trim() || null,
-        payment_account_name: form.payment_account_name.trim() || null,
-        contact_name: form.contact_name.trim() || null,
-        contact_whatsapp: form.contact_whatsapp.trim() || null,
-        contact_email: form.contact_email.trim() || null,
-        service_hours: form.service_hours.trim() || null,
-        payment_instructions: form.payment_instructions.trim() || null,
-        status: 'draft',
-        created_by: profil.id,
-      };
+      if (new Date(regCloses) <= new Date(regOpens)) {
+        throw new Error('Waktu tutup pendaftaran harus setelah waktu buka pendaftaran.');
+      }
 
-      const { data: acaraBaru, error: errAcara } = await supabase
-        .from('events')
-        .insert(payloadAcara)
-        .select('*')
-        .single();
+      const { data: acaraBaru, error: errAcara } = await supabase.rpc(
+        'create_event',
+        {
+          p_slug: slugBaru,
+          p_name: form.name.trim(),
+          p_location: form.venue_name.trim() || 'Kampus',
+          p_start_date: form.start_date,
+          p_end_date: endDate,
+          p_registration_opens_at: regOpens,
+          p_registration_closes_at: regCloses,
+          p_description: form.description.trim() || null,
+          p_payment_bank: form.payment_bank.trim() || null,
+          p_payment_account_no: form.payment_account_no.trim() || null,
+          p_payment_account_name: form.payment_account_name.trim() || null,
+          p_payment_instructions: form.payment_instructions.trim() || null,
+          p_contact_name: form.contact_name.trim() || null,
+          p_contact_whatsapp: form.contact_whatsapp.trim() || null,
+          p_contact_email: form.contact_email.trim() || null,
+          p_service_hours: form.service_hours.trim() || null,
+        }
+      );
 
       if (errAcara) throw errAcara;
-
-      const { data: memberBaru, error: errMember } = await supabase
-        .from('event_members')
-        .insert({
-          event_id: acaraBaru.id,
-          user_id: profil.id,
-          role: 'ketua',
-          can_edit_map: true,
-          can_verify_payment: true,
-        })
-        .select('*')
-        .single();
-
-      if (errMember) throw errMember;
 
       const targetSlug = acaraBaru.slug || acaraBaru.id;
       if (lanjutKeDenah) {

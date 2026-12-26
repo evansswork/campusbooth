@@ -3,6 +3,7 @@ import Link from 'next/link';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
+import { BUCKET, PATH, cekFile } from '@/lib/storage';
 
 function formatRupiah(nominal) {
   return new Intl.NumberFormat('id-ID', {
@@ -86,7 +87,10 @@ export async function getServerSideProps(context) {
   const { eventId } = context.params;
   const userId = claims.sub;
 
-  const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: acaraSaya, error: errAcaraSaya },
+  ] = await Promise.all([
     supabase
       .from('profiles')
       .select('id, full_name, phone_wa')
@@ -98,6 +102,13 @@ export async function getServerSideProps(context) {
       .eq('user_id', userId),
   ]);
 
+  if (errProfil) {
+    console.error('[pembayaran] Gagal memuat profil:', errProfil);
+  }
+  if (errAcaraSaya) {
+    console.error('[pembayaran] Gagal memuat acaraSaya:', errAcaraSaya);
+  }
+
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
   );
@@ -108,6 +119,9 @@ export async function getServerSideProps(context) {
     : await queryAcara.eq('slug', eventId).single();
 
   if (errAcara || !acara) {
+    if (errAcara) {
+      console.error('[pembayaran] Gagal memuat acara:', errAcara);
+    }
     return { notFound: true };
   }
 
@@ -135,7 +149,7 @@ export async function getServerSideProps(context) {
     };
   }
 
-  const { data: daftarPengajuan } = await supabase
+  const { data: daftarPengajuan, error: errPengajuan } = await supabase
     .from('applications')
     .select(
       `
@@ -183,6 +197,10 @@ export async function getServerSideProps(context) {
     ])
     .order('created_at', { ascending: true });
 
+  if (errPengajuan) {
+    console.error('[pembayaran] Gagal memuat daftar pengajuan:', errPengajuan);
+  }
+
   const pengajuanDenganUrl = await Promise.all(
     (daftarPengajuan || []).map(async (item) => {
       const proofs = [...(item.payment_proofs || [])].sort(
@@ -195,9 +213,12 @@ export async function getServerSideProps(context) {
       );
 
       if (latestProof?.file_path) {
-        const { data: signed } = await supabase.storage
-          .from('bukti-bayar')
+        const { data: signed, error: errSigned } = await supabase.storage
+          .from(BUCKET.BUKTI_BAYAR)
           .createSignedUrl(latestProof.file_path, 3600);
+        if (errSigned) {
+          console.error('[pembayaran] Gagal membuat signed URL bukti bayar:', errSigned);
+        }
         proofSignedUrl = signed?.signedUrl || null;
       }
 
@@ -361,17 +382,21 @@ export default function PembayaranKetuaPage({
       return;
     }
 
+    const errFile = cekFile(BUCKET.BUKTI_REFUND, fileBuktiRefund);
+    if (errFile) {
+      setPesan({ jenis: 'error', teks: errFile });
+      return;
+    }
+
     setSedangProsesRefund(true);
     setPesan(null);
 
     try {
       const supabase = createClient();
-      const ekstensi = fileBuktiRefund.name.split('.').pop() || 'jpg';
-      // Path resmi sesuai kontrak data bagian 4: {event_id}/{application_id}/refund-{timestamp}.{ext}
-      const storagePath = `${acara.id}/${itemRefundAktif.id}/refund-${Date.now()}.${ekstensi}`;
+      const storagePath = PATH.buktiRefund(acara.id, itemRefundAktif.id, fileBuktiRefund);
 
       const { error: errUpload } = await supabase.storage
-        .from('bukti-refund')
+        .from(BUCKET.BUKTI_REFUND)
         .upload(storagePath, fileBuktiRefund, { upsert: false });
 
       if (errUpload) throw errUpload;
@@ -379,7 +404,7 @@ export default function PembayaranKetuaPage({
       const { data: updatedApp, error: errRpc } = await supabase.rpc(
         'complete_refund',
         {
-          p_id: itemRefundAktif.id,
+          p_application_id: itemRefundAktif.id,
           p_proof_path: storagePath,
         }
       );
@@ -520,7 +545,7 @@ export default function PembayaranKetuaPage({
         const { error } = await supabase.rpc('reject_payment_proof', {
           p_proof_id: itemPayAktif.latest_proof.id,
           p_reason: alasanTolak.trim(),
-          p_deadline: deadlineBaru,
+          p_resubmit_deadline: deadlineBaru,
         });
 
         if (error) throw error;
@@ -605,7 +630,7 @@ export default function PembayaranKetuaPage({
     try {
       const supabase = createClient();
       const { error } = await supabase.rpc('cancel_reservation', {
-        p_id: itemPayAktif.id,
+        p_application_id: itemPayAktif.id,
         p_reason: 'Melewati tenggat pembayaran',
       });
 
@@ -660,7 +685,8 @@ export default function PembayaranKetuaPage({
 
       // Panggil RPC resmi sesuai kontrak data bagian 9.10
       const { error: errRpc } = await supabase.rpc('mark_resigned', {
-        p_id: itemPayAktif.id,
+        p_application_id: itemPayAktif.id,
+        p_reason: catatanBersih,
       });
 
       if (errRpc) throw errRpc;

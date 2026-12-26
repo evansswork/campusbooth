@@ -98,7 +98,10 @@ export async function getServerSideProps(context) {
   const { eventId } = context.params;
   const userId = claims.sub;
 
-  const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: acaraSaya, error: errAcaraSaya },
+  ] = await Promise.all([
     supabase
       .from('profiles')
       .select('id, full_name, phone_wa')
@@ -112,6 +115,13 @@ export async function getServerSideProps(context) {
       .eq('user_id', userId),
   ]);
 
+  if (errProfil) {
+    console.error('[ketua/index] Gagal memuat profil:', errProfil);
+  }
+  if (errAcaraSaya) {
+    console.error('[ketua/index] Gagal memuat acaraSaya:', errAcaraSaya);
+  }
+
   const isUuid =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       eventId
@@ -123,6 +133,9 @@ export async function getServerSideProps(context) {
     : await queryAcara.eq('slug', eventId).single();
 
   if (errAcara || !acara) {
+    if (errAcara) {
+      console.error('[ketua/index] Gagal memuat acara:', errAcara);
+    }
     return { notFound: true };
   }
 
@@ -140,7 +153,7 @@ export async function getServerSideProps(context) {
 
   // Ambil nama Ketua Acara untuk ditampilkan di banner info Panitia
   let ketuaNama = acara.contact_name || 'Ketua Acara';
-  const { data: ketuaMember } = await supabase
+  const { data: ketuaMember, error: errKetuaMember } = await supabase
     .from('event_members')
     .select('user_id')
     .eq('event_id', acara.id)
@@ -148,20 +161,32 @@ export async function getServerSideProps(context) {
     .limit(1)
     .maybeSingle();
 
+  if (errKetuaMember) {
+    console.error('[ketua/index] Gagal memuat ketuaMember:', errKetuaMember);
+  }
+
   if (ketuaMember?.user_id) {
-    const { data: ketuaProfil } = await supabase
+    const { data: ketuaProfil, error: errKetuaProfil } = await supabase
       .from('profiles')
       .select('full_name')
       .eq('id', ketuaMember.user_id)
       .maybeSingle();
+
+    if (errKetuaProfil) {
+      console.error('[ketua/index] Gagal memuat profil ketua:', errKetuaProfil);
+    }
 
     if (ketuaProfil?.full_name) {
       ketuaNama = ketuaProfil.full_name;
     }
   }
 
-  // Ambil data booths & applications acara ini
-  const [{ data: daftarBooth }, { data: daftarPengajuan }] = await Promise.all([
+  // Ambil data booths, applications, dan view public_booth_status (fallback jika RLS membatasi Panitia Denah)
+  const [
+    { data: daftarBooth, error: errBooth },
+    { data: daftarPengajuan, error: errPengajuan },
+    { data: statusBoothPublik, error: errStatusPublik },
+  ] = await Promise.all([
     supabase
       .from('booths')
       .select('*')
@@ -177,7 +202,8 @@ export async function getServerSideProps(context) {
         tenant_id,
         business_name,
         status,
-        payment_due_at,
+        payment_deadline,
+        closes_booth,
         created_at,
         booths (
           id,
@@ -188,20 +214,38 @@ export async function getServerSideProps(context) {
       )
       .eq('event_id', acara.id)
       .order('created_at', { ascending: true }),
+    supabase
+      .from('public_booth_status')
+      .select('*')
+      .eq('event_id', acara.id),
   ]);
+
+  if (errBooth) {
+    console.error('[ketua/index] Gagal memuat booths:', errBooth);
+  }
+  if (errPengajuan) {
+    console.error('[ketua/index] Gagal memuat applications:', errPengajuan);
+  }
+  if (errStatusPublik) {
+    console.error('[ketua/index] Gagal memuat public_booth_status:', errStatusPublik);
+  }
 
   const confirmedAppIds = (daftarPengajuan || [])
     .filter((a) => a.status === 'confirmed')
     .map((a) => a.id);
 
   // Ambil booth_designs untuk mendeteksi papan nama yang perlu dicek moderasi
-  const { data: daftarDesain } =
+  const { data: daftarDesain, error: errDesain } =
     confirmedAppIds.length > 0
       ? await supabase
           .from('booth_designs')
           .select('application_id, sign_text, reset_at')
           .in('application_id', confirmedAppIds)
-      : { data: [] };
+      : { data: [], error: null };
+
+  if (errDesain) {
+    console.error('[ketua/index] Gagal memuat booth_designs:', errDesain);
+  }
 
   return {
     props: {
@@ -216,6 +260,7 @@ export async function getServerSideProps(context) {
       boothsAwal: daftarBooth || [],
       applicationsAwal: daftarPengajuan || [],
       designsAwal: daftarDesain || [],
+      publicBoothStatusAwal: statusBoothPublik || [],
     },
   };
 }
@@ -229,6 +274,7 @@ export default function DashboardKetuaPage({
   boothsAwal = [],
   applicationsAwal = [],
   designsAwal = [],
+  publicBoothStatusAwal = [],
 }) {
   const [applications, setApplications] = useState(applicationsAwal);
   const [sedangBatalkanId, setSedangBatalkanId] = useState(null);
@@ -253,30 +299,37 @@ export default function DashboardKetuaPage({
       appByBooth.get(app.booth_id).push(app);
     });
 
-    let tersediaCount = 0;
-    let dipesanCount = 0;
-    let terisiCount = 0;
+    const publicStatusMap = new Map();
+    publicBoothStatusAwal.forEach((item) => {
+      const key = item.booth_id || item.id;
+      if (key) publicStatusMap.set(key, item);
+      if (item.code) publicStatusMap.set(item.code, item);
+    });
 
     const boothDenganStatus = boothsAwal.map((b) => {
       const apps = appByBooth.get(b.id) || [];
-      const adaConfirmed = apps.some((a) => a.status === 'confirmed');
-      const adaPendingPay = apps.some((a) =>
-        ['awaiting_payment', 'payment_review'].includes(a.status)
-      );
+      const pub = publicStatusMap.get(b.id) || publicStatusMap.get(b.code);
+
+      const adaConfirmed =
+        apps.some((a) => a.status === 'confirmed') ||
+        (apps.length === 0 && pub?.status === 'filled');
+      const adaPendingPay =
+        apps.some((a) =>
+          ['awaiting_payment', 'payment_review'].includes(a.status)
+        ) ||
+        (apps.length === 0 && pub?.status === 'booked');
       const ditutup =
-        b.is_closed || apps.some((a) => a.closes_booth === true);
+        b.is_closed ||
+        apps.some((a) => a.closes_booth === true) ||
+        (apps.length === 0 && pub?.status === 'closed');
 
       let statusDenah = 'tersedia';
       if (adaConfirmed) {
         statusDenah = 'terisi';
-        terisiCount += 1;
       } else if (adaPendingPay) {
         statusDenah = 'dipesan';
-        dipesanCount += 1;
       } else if (ditutup) {
         statusDenah = 'ditutup';
-      } else {
-        tersediaCount += 1;
       }
 
       return {
@@ -284,6 +337,16 @@ export default function DashboardKetuaPage({
         statusDenah,
       };
     });
+
+    const tersediaCount = boothDenganStatus.filter(
+      (b) => b.statusDenah === 'tersedia'
+    ).length;
+    const dipesanCount = boothDenganStatus.filter(
+      (b) => b.statusDenah === 'dipesan'
+    ).length;
+    const terisiCount = boothDenganStatus.filter(
+      (b) => b.statusDenah === 'terisi'
+    ).length;
 
     // Pengajuan menunggu review (submitted)
     const submittedApps = applications.filter((a) => a.status === 'submitted');
@@ -316,8 +379,8 @@ export default function DashboardKetuaPage({
       awaitingPayApps.length + paymentReviewApps.length;
 
     const tagihanLewatTenggat = awaitingPayApps.filter((a) => {
-      if (!a.payment_due_at) return false;
-      return new Date(a.payment_due_at) < sekarang;
+      if (!a.payment_deadline) return false;
+      return new Date(a.payment_deadline) < sekarang;
     });
 
     // Terkonfirmasi & total pemasukan
@@ -358,14 +421,14 @@ export default function DashboardKetuaPage({
       desainPerluCekCount: desainPerluCek.length,
       desainPertamaKode: desainPertama?.booths?.code || null,
     };
-  }, [boothsAwal, applications, designsAwal]);
+  }, [boothsAwal, applications, designsAwal, publicBoothStatusAwal]);
 
   // Status badge di bawah judul Halo, [Nama]
   const infoStatusHeader = useMemo(() => {
     const s = String(acara.status || '').toLowerCase();
     const now = new Date();
-    const regClose = acara.registration_end
-      ? new Date(acara.registration_end)
+    const regClose = acara.registration_closes_at
+      ? new Date(acara.registration_closes_at)
       : null;
 
     if (s === 'published') {
@@ -397,7 +460,7 @@ export default function DashboardKetuaPage({
       textColor: 'text-[#B8B1A6]',
       label: 'Draf · belum terbit',
     };
-  }, [acara.status, acara.registration_end]);
+  }, [acara.status, acara.registration_closes_at]);
 
   // Fase aktif untuk timeline Jadwal di kanan bawah
   const faseJadwalAktif = useMemo(() => {
@@ -405,14 +468,14 @@ export default function DashboardKetuaPage({
     if (s === 'finished') return 4;
     const now = new Date();
     const start = acara.start_date ? new Date(acara.start_date) : null;
-    const regEnd = acara.registration_end
-      ? new Date(acara.registration_end)
+    const regEnd = acara.registration_closes_at
+      ? new Date(acara.registration_closes_at)
       : null;
 
     if (start && now >= start) return 3;
     if (regEnd && now > regEnd) return 2;
     return 1;
-  }, [acara.status, acara.start_date, acara.registration_end]);
+  }, [acara.status, acara.start_date, acara.registration_closes_at]);
 
   // Tombol utama kanan atas disesuaikan dengan peran & izin
   const aksiUtamaKanan = useMemo(() => {
@@ -483,7 +546,7 @@ export default function DashboardKetuaPage({
     (isKetua && analisis.submittedCount > 0) ||
     (canVerifyPayment && analisis.paymentReviewCount > 0) ||
     (isKetua && analisis.tagihanLewatTenggat.length > 0) ||
-    (isKetua && Boolean(acara.registration_end)) ||
+    (isKetua && Boolean(acara.registration_closes_at)) ||
     (isKetua && analisis.desainPerluCekCount > 0);
 
   return (
@@ -845,7 +908,7 @@ export default function DashboardKetuaPage({
                           </p>
                           <p className="text-[11px] text-[#A89A9A] truncate mt-0.5">
                             {app.business_name} belum mengunggah bukti sejak{' '}
-                            {formatTanggalJamWib(app.payment_due_at)}
+                            {formatTanggalJamWib(app.payment_deadline)}
                           </p>
                         </div>
                       </div>
@@ -864,7 +927,7 @@ export default function DashboardKetuaPage({
                   ))}
 
                 {/* Item 4: Info tenggat pendaftaran (Khusus Ketua) */}
-                {isKetua && acara.registration_end && (
+                {isKetua && acara.registration_closes_at && (
                   <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#1D1C19] border border-[#292724]">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-[#2B1F27] border border-[#452F3E] flex items-center justify-center text-[#D694AF] shrink-0">
@@ -882,7 +945,7 @@ export default function DashboardKetuaPage({
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-[#F5F2EC]">
                           Pendaftaran tutup{' '}
-                          {formatTanggalLengkap(acara.registration_end)}
+                          {formatTanggalLengkap(acara.registration_closes_at)}
                         </p>
                         <p className="text-[11px] text-[#8C857B] truncate mt-0.5">
                           Pengajuan yang sudah masuk tetap bisa diproses
@@ -1103,11 +1166,11 @@ export default function DashboardKetuaPage({
                       Pendaftaran dibuka
                     </p>
                     <p className="text-[11px] text-[#7D766D] mt-0.5">
-                      {acara.registration_start || acara.registration_end
+                      {acara.registration_opens_at || acara.registration_closes_at
                         ? `${formatTanggalPendek(
-                            acara.registration_start || acara.created_at
+                            acara.registration_opens_at || acara.created_at
                           )} – ${formatTanggalLengkap(
-                            acara.registration_end
+                            acara.registration_closes_at
                           )}`
                         : 'Mengikuti status terbit acara'}
                     </p>

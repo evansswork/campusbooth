@@ -15,25 +15,34 @@ export async function getServerSideProps(context) {
     return { redirect: { destination: '/', permanent: false } };
   }
 
-  const [{ data: profil }, { data: accounts }, { data: reports }, { data: events }] =
-    await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, full_name')
-        .eq('id', claims.sub)
-        .single(),
-      supabase.rpc('admin_list_accounts', {
-        p_search: '',
-        p_limit: PAGE_LIMIT,
-        p_offset: 0,
-      }),
-      supabase
-        .from('cross_event_reports')
-        .select('*')
-        .eq('status', 'menunggu')
-        .order('created_at', { ascending: false }),
-      supabase.from('events').select('id, name'),
-    ]);
+  const [
+    { data: profil, error: errProfil },
+    { data: accounts, error: errAccounts },
+    { data: reports, error: errReports },
+    { data: events, error: errEvents },
+  ] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, full_name')
+      .eq('id', claims.sub)
+      .single(),
+    supabase.rpc('admin_list_accounts', {
+      p_search: '',
+      p_limit: PAGE_LIMIT,
+      p_offset: 0,
+    }),
+    supabase
+      .from('cross_event_reports')
+      .select('*')
+      .eq('status', 'menunggu')
+      .order('created_at', { ascending: false }),
+    supabase.from('events').select('id, name'),
+  ]);
+
+  if (errProfil) console.error('[superadmin/akun] Gagal memuat profil:', errProfil);
+  if (errAccounts) console.error('[superadmin/akun] Gagal memuat admin_list_accounts:', errAccounts);
+  if (errReports) console.error('[superadmin/akun] Gagal memuat laporan:', errReports);
+  if (errEvents) console.error('[superadmin/akun] Gagal memuat events:', errEvents);
 
   const accountsById = {};
   (accounts || []).forEach((a) => {

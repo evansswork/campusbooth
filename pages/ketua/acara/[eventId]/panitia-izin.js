@@ -21,10 +21,13 @@ export async function getServerSideProps(context) {
   const { eventId } = context.params;
   const userId = claims.sub;
 
-  const [{ data: profil }, { data: acaraSaya }] = await Promise.all([
+  const [
+    { data: profil, error: errProfil },
+    { data: acaraSaya, error: errAcaraSaya },
+  ] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, phone_wa')
       .eq('id', userId)
       .single(),
     supabase
@@ -32,6 +35,13 @@ export async function getServerSideProps(context) {
       .select('role, can_edit_map, can_verify_payment, events(id, slug, name, status)')
       .eq('user_id', userId),
   ]);
+
+  if (errProfil) {
+    console.error('[panitia-izin] Gagal memuat profil:', errProfil);
+  }
+  if (errAcaraSaya) {
+    console.error('[panitia-izin] Gagal memuat acaraSaya:', errAcaraSaya);
+  }
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
@@ -43,6 +53,9 @@ export async function getServerSideProps(context) {
     : await queryAcara.eq('slug', eventId).single();
 
   if (errAcara || !acara) {
+    if (errAcara) {
+      console.error('[panitia-izin] Gagal memuat acara:', errAcara);
+    }
     return { notFound: true };
   }
 
@@ -58,26 +71,38 @@ export async function getServerSideProps(context) {
     };
   }
 
+  if (member.role !== 'ketua') {
+    return {
+      redirect: {
+        destination: `/ketua/acara/${acara.slug || acara.id}`,
+        permanent: false,
+      },
+    };
+  }
+
   // Ambil semua anggota panitia untuk acara ini beserta profilnya
-  const { data: daftarAnggota } = await supabase
+  const { data: daftarAnggota, error: errAnggota } = await supabase
     .from('event_members')
     .select(
       `
       user_id,
       role,
-      division,
       can_edit_map,
       can_verify_payment,
       created_at,
-      profiles (
+      profiles!event_members_user_id_fkey (
         id,
         full_name,
-        email
+        phone_wa
       )
     `
     )
     .eq('event_id', acara.id)
     .order('created_at', { ascending: true });
+
+  if (errAnggota) {
+    console.error('[panitia-izin] Gagal memuat daftar panitia:', errAnggota);
+  }
 
   // Urutkan agar Ketua Acara selalu di baris pertama
   const anggotaTerurut = (daftarAnggota || []).sort((a, b) => {
@@ -91,7 +116,9 @@ export async function getServerSideProps(context) {
       acara,
       acaraSaya: acaraSaya || [],
       member,
-      profil: profil || { full_name: 'Ketua', email: claims.email || '' },
+      profil: profil
+        ? { ...profil, email: claims.email || '' }
+        : { full_name: 'Ketua', email: claims.email || '' },
       anggotaAwal: anggotaTerurut,
     },
   };
@@ -154,52 +181,39 @@ export default function PanitiaIzinPage({
     try {
       const supabase = createClient();
 
-      // 1. Cari akun di tabel profiles berdasarkan email
-      const { data: targetProfil, error: errProfil } = await supabase
+      const { data: memberBaru, error: errInsert } = await supabase.rpc(
+        'add_committee_member',
+        {
+          p_event_id: acara.id,
+          p_email: targetEmail,
+          p_can_edit_map: izinDenahBaru,
+          p_can_verify: izinBayarBaru,
+        }
+      );
+
+      if (errInsert) {
+        if (String(errInsert.message || '').toLowerCase().includes('belum terdaftar')) {
+          setErrorBelumDaftar(
+            `${targetEmail} belum punya akun CampusBooth. Minta dia mendaftar dulu, lalu tambahkan lagi.`
+          );
+          return;
+        }
+        throw errInsert;
+      }
+
+      const { data: targetProfil } = await supabase
         .from('profiles')
-        .select('id, full_name, email')
-        .ilike('email', targetEmail)
+        .select('id, full_name, phone_wa')
+        .eq('id', memberBaru.user_id)
         .maybeSingle();
-
-      if (errProfil) throw errProfil;
-
-      if (!targetProfil) {
-        setErrorBelumDaftar(
-          `${targetEmail} belum punya akun CampusBooth. Minta dia mendaftar dulu, lalu tambahkan lagi.`
-        );
-        return;
-      }
-
-      // 2. Cek apakah sudah terdaftar sebagai panitia di acara ini
-      const sudahAda = anggota.some((a) => a.user_id === targetProfil.id);
-      if (sudahAda) {
-        setPesan({
-          jenis: 'error',
-          teks: `${targetProfil.full_name || targetEmail} sudah terdaftar sebagai panitia di acara ini.`,
-        });
-        return;
-      }
-
-      // 3. Simpan ke tabel event_members
-      const { data: memberBaru, error: errInsert } = await supabase
-        .from('event_members')
-        .insert({
-          event_id: acara.id,
-          user_id: targetProfil.id,
-          role: 'panitia',
-          can_edit_map: izinDenahBaru,
-          can_verify_payment: izinBayarBaru,
-        })
-        .select('user_id, role, can_edit_map, can_verify_payment, created_at')
-        .single();
-
-      if (errInsert) throw errInsert;
 
       setAnggota((prev) => [
         ...prev,
         {
           ...memberBaru,
-          profiles: targetProfil,
+          profiles: targetProfil
+            ? { ...targetProfil, email: targetEmail }
+            : { id: memberBaru.user_id, full_name: targetEmail, email: targetEmail },
         },
       ]);
 
@@ -208,7 +222,7 @@ export default function PanitiaIzinPage({
       setIzinBayarBaru(false);
       setPesan({
         jenis: 'sukses',
-        teks: `${targetProfil.full_name || targetEmail} berhasil ditambahkan sebagai panitia.`,
+        teks: `${targetProfil?.full_name || targetEmail} berhasil ditambahkan sebagai panitia.`,
       });
     } catch (err) {
       setPesan({
@@ -236,11 +250,24 @@ export default function PanitiaIzinPage({
 
     try {
       const supabase = createClient();
-      const { error } = await supabase
-        .from('event_members')
-        .update({ [field]: nilaiBaru })
-        .eq('event_id', acara.id)
-        .eq('user_id', targetUserId);
+      const targetItem = snapshotSebelumnya.find(
+        (item) => item.user_id === targetUserId
+      );
+      const nextEditMap =
+        field === 'can_edit_map'
+          ? nilaiBaru
+          : Boolean(targetItem?.can_edit_map);
+      const nextVerify =
+        field === 'can_verify_payment'
+          ? nilaiBaru
+          : Boolean(targetItem?.can_verify_payment);
+
+      const { error } = await supabase.rpc('update_committee_permissions', {
+        p_event_id: acara.id,
+        p_user_id: targetUserId,
+        p_can_edit_map: nextEditMap,
+        p_can_verify: nextVerify,
+      });
 
       if (error) throw error;
     } catch (err) {
@@ -262,11 +289,10 @@ export default function PanitiaIzinPage({
 
     try {
       const supabase = createClient();
-      const { error } = await supabase
-        .from('event_members')
-        .delete()
-        .eq('event_id', acara.id)
-        .eq('user_id', itemTarget.user_id);
+      const { error } = await supabase.rpc('remove_committee_member', {
+        p_event_id: acara.id,
+        p_user_id: itemTarget.user_id,
+      });
 
       if (error) throw error;
 
