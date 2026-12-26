@@ -10,12 +10,7 @@ const STATUS_MENUNGGU = ['pending', 'submitted', 'under_review', 'waiting_review
 const STATUS_DISETUJUI = ['approved', 'accepted', 'awaiting_payment', 'payment_review', 'paid', 'confirmed', 'completed'];
 const STATUS_DITOLAK = ['rejected', 'declined'];
 
-const PRESET_ALASAN_TOLAK = [
-  {
-    label: 'Kategori sudah penuh',
-    template:
-      'Sudah ada 4 tenant kopi di baris A. Silakan ajukan booth di baris C yang masih kosong.',
-  },
+const PRESET_ALASAN_TOLAK_DASAR = [
   {
     label: 'Proposal kurang lengkap',
     template:
@@ -31,6 +26,11 @@ const PRESET_ALASAN_TOLAK = [
     template: '',
   },
 ];
+
+function ambilBarisBooth(kode) {
+  const match = String(kode || '').trim().match(/^([A-Za-z]+)/);
+  return match ? match[1].toUpperCase() : '';
+}
 
 function kategorikanStatus(status) {
   const s = String(status || '').toLowerCase();
@@ -292,7 +292,9 @@ export default function PengajuanPage({
   const [sedangProses, setSedangProses] = useState(false);
   const [sedangBukaProposal, setSedangBukaProposal] = useState(false);
   const [modalTolak, setModalTolak] = useState(false);
-  const [presetAlasan, setPresetAlasan] = useState(PRESET_ALASAN_TOLAK[0].label);
+  const [presetAlasan, setPresetAlasan] = useState(
+    PRESET_ALASAN_TOLAK_DASAR[0].label
+  );
   const [alasanTolak, setAlasanTolak] = useState('');
   const [pesan, setPesan] = useState(null);
 
@@ -348,7 +350,9 @@ export default function PengajuanPage({
     if (sedangProses) return;
     setModalTolak(false);
     setAlasanTolak('');
-    setPresetAlasan(PRESET_ALASAN_TOLAK[0].label);
+    setPresetAlasan(
+      presetAlasanTolak[0]?.label || PRESET_ALASAN_TOLAK_DASAR[0].label
+    );
   }
 
   async function handleBukaProposal(item) {
@@ -483,7 +487,9 @@ export default function PengajuanPage({
       setDaftar(daftarBaru);
       setModalTolak(false);
       setAlasanTolak('');
-      setPresetAlasan(PRESET_ALASAN_TOLAK[0].label);
+      setPresetAlasan(
+        presetAlasanTolak[0]?.label || PRESET_ALASAN_TOLAK_DASAR[0].label
+      );
 
       const sisaTab = daftarBaru.filter(
         (i) => kategorikanStatus(i.status) === tabAktif
@@ -519,6 +525,32 @@ export default function PengajuanPage({
 
   const kodeBoothTerpilih =
     itemTerpilih?.booths?.code || itemTerpilih?.booth_code || '-';
+
+  const presetAlasanTolak = useMemo(() => {
+    const baris = ambilBarisBooth(kodeBoothTerpilih);
+    let jumlahTerisiBaris = 0;
+
+    if (baris) {
+      jumlahTerisiBaris = daftar.filter((item) => {
+        const status = String(item.status || '').toLowerCase();
+        if (!['awaiting_payment', 'payment_review', 'confirmed'].includes(status)) {
+          return false;
+        }
+        const barisItem = ambilBarisBooth(item.booths?.code || item.booth_code);
+        return barisItem === baris;
+      }).length;
+    }
+
+    const presets = [];
+    if (baris && jumlahTerisiBaris > 0) {
+      presets.push({
+        label: `Baris ${baris} sudah terisi`,
+        template: `Baris ${baris} sudah terisi ${jumlahTerisiBaris} tenant. Silakan ajukan booth di baris lain.`,
+      });
+    }
+
+    return [...presets, ...PRESET_ALASAN_TOLAK_DASAR];
+  }, [daftar, kodeBoothTerpilih]);
   const lebarBoothM = itemTerpilih?.booths?.w_pct
     ? Math.max(1, Math.round((itemTerpilih.booths.w_pct / 100) * lebarLahan))
     : 3;
@@ -946,8 +978,10 @@ export default function PengajuanPage({
                         type="button"
                         onClick={() => {
                           if (isDraft) return;
-                          setPresetAlasan(PRESET_ALASAN_TOLAK[0].label);
-                          setAlasanTolak(PRESET_ALASAN_TOLAK[0].template);
+                          const presetAwal =
+                            presetAlasanTolak[0] || PRESET_ALASAN_TOLAK_DASAR[0];
+                          setPresetAlasan(presetAwal.label);
+                          setAlasanTolak(presetAwal.template);
                           setModalTolak(true);
                         }}
                         disabled={sedangProses || isDraft}
@@ -1003,7 +1037,7 @@ export default function PengajuanPage({
                 </label>
 
                 <div className="flex flex-wrap gap-2">
-                  {PRESET_ALASAN_TOLAK.map((preset) => {
+                  {presetAlasanTolak.map((preset) => {
                     const aktif = presetAlasan === preset.label;
                     return (
                       <button
