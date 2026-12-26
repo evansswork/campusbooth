@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
+import PopupGalat from '../../../../components/ketua/PopupGalat';
+import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { dariInputWib, keInputWib } from '../../../../components/ketua/waktuWib';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET, PATH, cekFile } from '@/lib/storage';
@@ -14,6 +16,7 @@ function formatTanggalPendek(isoString) {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Asia/Jakarta',
   });
 }
 
@@ -26,16 +29,6 @@ function toInputDate(isoString) {
   const d = new Date(isoString);
   if (Number.isNaN(d.getTime())) return String(isoString).slice(0, 10);
   return d.toISOString().slice(0, 10);
-}
-
-function toInputDateTime(isoString) {
-  if (!isoString) return '';
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
 }
 
 export async function getServerSideProps(context) {
@@ -138,6 +131,9 @@ export async function getServerSideProps(context) {
     menungguReviewBayarCount: apps.filter((p) =>
       statusMenungguReviewBayar.includes(String(p.status || '').toLowerCase())
     ).length,
+    menungguBayarCount: apps.filter(
+      (p) => String(p.status || '').toLowerCase() === 'awaiting_payment'
+    ).length,
     sedangDiverifikasiCount: apps.filter(
       (p) => String(p.status || '').toLowerCase() === 'payment_review'
     ).length,
@@ -167,6 +163,7 @@ export default function AcaraKontakPage({
     terkonfirmasiCount: 0,
     totalRefund: 0,
     menungguReviewBayarCount: 0,
+    menungguBayarCount: 0,
     sedangDiverifikasiCount: 0,
   },
 }) {
@@ -179,8 +176,8 @@ export default function AcaraKontakPage({
     location: acaraAwal.location || '',
     start_date: toInputDate(acaraAwal.start_date),
     end_date: toInputDate(acaraAwal.end_date),
-    registration_opens_at: toInputDateTime(acaraAwal.registration_opens_at),
-    registration_closes_at: toInputDateTime(acaraAwal.registration_closes_at),
+    registration_opens_at: keInputWib(acaraAwal.registration_opens_at),
+    registration_closes_at: keInputWib(acaraAwal.registration_closes_at),
     payment_bank: acaraAwal.payment_bank || '',
     payment_account_no: acaraAwal.payment_account_no || '',
     payment_account_name: acaraAwal.payment_account_name || '',
@@ -215,6 +212,16 @@ export default function AcaraKontakPage({
   const isCancelled = statusSaatIni === 'cancelled';
 
   const denahTerkunci = jumlahDisetujui > 0 || Boolean(acara.first_approved_at);
+  const tanggalTerkunci = Boolean(acara.first_approved_at);
+
+  // Setelah acara Selesai, pembayaran tidak bisa diverifikasi atau ditolak lagi.
+  const pembayaranBelumTuntas = [
+    ringkasanBatal.menungguBayarCount > 0 &&
+      `${ringkasanBatal.menungguBayarCount} pengajuan menunggu pembayaran`,
+    ringkasanBatal.sedangDiverifikasiCount > 0 &&
+      `${ringkasanBatal.sedangDiverifikasiCount} bukti transfer menunggu verifikasi`,
+  ].filter(Boolean);
+  const belumBisaSelesai = pembayaranBelumTuntas.length > 0;
   const tanggalTerbit = formatTanggalPendek(
     acara.first_published_at || acara.created_at
   );
@@ -250,13 +257,17 @@ export default function AcaraKontakPage({
       const payload = {
         name: form.name.trim(),
         location: form.location.trim(),
-        start_date: form.start_date || null,
-        end_date: form.end_date || null,
+        ...(tanggalTerkunci
+          ? {}
+          : {
+              start_date: form.start_date || null,
+              end_date: form.end_date || null,
+            }),
         registration_opens_at: form.registration_opens_at
-          ? new Date(form.registration_opens_at).toISOString()
+          ? dariInputWib(form.registration_opens_at)
           : null,
         registration_closes_at: form.registration_closes_at
-          ? new Date(form.registration_closes_at).toISOString()
+          ? dariInputWib(form.registration_closes_at)
           : null,
         payment_bank: form.payment_bank.trim() || null,
         payment_account_no: form.payment_account_no.trim() || null,
@@ -285,10 +296,7 @@ export default function AcaraKontakPage({
         teks: 'Perubahan informasi acara & kontak berhasil disimpan.',
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menyimpan perubahan acara.',
-      });
+      setPesan(buatGalat('Perubahan acara gagal disimpan', err));
     } finally {
       setSedangSimpan(false);
     }
@@ -299,14 +307,16 @@ export default function AcaraKontakPage({
 
     const errCek = cekFile(BUCKET.DOKUMEN_ACARA, file);
     if (errCek) {
-      setPesan({ jenis: 'error', teks: errCek });
+      setPesan(buatGalat('File tidak bisa dipakai', errCek));
       return;
     }
     if (file.type !== 'image/png') {
-      setPesan({
-        jenis: 'error',
-        teks: 'Format file harus PNG (latar transparan).',
-      });
+      setPesan(
+        buatGalat(
+          'File tidak bisa dipakai',
+          'Format file harus PNG (latar transparan).'
+        )
+      );
       return;
     }
 
@@ -345,10 +355,7 @@ export default function AcaraKontakPage({
             : 'Gambar cap panitia berhasil diunggah.',
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal mengunggah dokumen surat.',
-      });
+      setPesan(buatGalat('Dokumen surat gagal diunggah', err));
     } finally {
       setSedangUnggahDokumen((prev) => ({ ...prev, [jenis]: false }));
     }
@@ -359,6 +366,14 @@ export default function AcaraKontakPage({
 
     setSedangUbahStatus(true);
     setPesan(null);
+
+    const judulGagal =
+      {
+        cancelled: 'Acara gagal dibatalkan',
+        published: 'Acara gagal diterbitkan',
+        draft: 'Acara gagal dikembalikan ke Draf',
+        finished: 'Acara gagal ditandai Selesai',
+      }[statusBaru] || 'Status acara gagal diubah';
 
     try {
       const supabase = createClient();
@@ -411,10 +426,7 @@ export default function AcaraKontakPage({
       });
       router.replace(router.asPath);
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal mengubah status acara.',
-      });
+      setPesan(buatGalat(judulGagal, err));
     } finally {
       setSedangUbahStatus(false);
     }
@@ -436,20 +448,12 @@ export default function AcaraKontakPage({
           background:
             'radial-gradient(25% 20% at 0% 105%, rgba(201, 169, 122, 0.05) 0%, rgba(201, 169, 122, 0.025) 40%, rgba(201, 169, 122, 0.006) 75%, rgba(201, 169, 122, 0) 100%), radial-gradient(30% 25% at 100% -5%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0.035) 40%, rgba(229, 213, 188, 0.0084) 75%, rgba(229, 213, 188, 0) 100%), #131312',
         }}
-        className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
+        className="min-h-screen text-[#F3EFEA] p-6 md:px-8 md:pb-8 md:pt-7"
       >
         <form
           onSubmit={handleSimpan}
           className="max-w-[1320px] mx-auto space-y-6"
         >
-          <Link
-            href="/ketua"
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-          >
-            <span>←</span>
-            <span>Kembali ke Daftar Acara &amp; Draf</span>
-          </Link>
-
           {/* Header Halaman + Tombol Simpan Perubahan */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1.5">
@@ -478,13 +482,10 @@ export default function AcaraKontakPage({
           </div>
 
           {/* Notifikasi Feedback */}
-          {pesan && (
+          {pesan?.jenis === 'sukses' && (
             <div
-              className={`p-3.5 rounded-2xl text-xs border ${
-                pesan.jenis === 'error'
-                  ? 'bg-[#2A1717] border-[#612828] text-[#F5B7B7]'
-                  : 'bg-[#16261E] border-[#264D39] text-[#A8E6C3]'
-              }`}
+              role="status"
+              className="p-3.5 rounded-2xl text-xs border bg-[#16261E] border-[#264D39] text-[#A8E6C3]"
             >
               {pesan.teks}
             </div>
@@ -530,7 +531,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Tanggal mulai</label>
                     <input
                       type="date"
-                      disabled={!bolehKelola || isCancelled}
+                      disabled={!bolehKelola || isCancelled || tanggalTerkunci}
                       value={form.start_date}
                       onChange={(e) => ubahField('start_date', e.target.value)}
                       className={`${inputClass} [color-scheme:dark]`}
@@ -541,7 +542,7 @@ export default function AcaraKontakPage({
                     <label className={labelClass}>Tanggal selesai</label>
                     <input
                       type="date"
-                      disabled={!bolehKelola || isCancelled}
+                      disabled={!bolehKelola || isCancelled || tanggalTerkunci}
                       value={form.end_date}
                       onChange={(e) => ubahField('end_date', e.target.value)}
                       className={`${inputClass} [color-scheme:dark]`}
@@ -549,7 +550,7 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Pengajuan dibuka</label>
+                    <label className={labelClass}>Pengajuan dibuka (WIB)</label>
                     <input
                       type="datetime-local"
                       disabled={!bolehKelola || isCancelled}
@@ -562,7 +563,7 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Pengajuan ditutup</label>
+                    <label className={labelClass}>Pengajuan ditutup (WIB)</label>
                     <input
                       type="datetime-local"
                       disabled={!bolehKelola || isCancelled}
@@ -574,6 +575,13 @@ export default function AcaraKontakPage({
                     />
                   </div>
                 </div>
+
+                {tanggalTerkunci && !isCancelled && (
+                  <p className="text-[11px] text-[#8C857B] leading-relaxed">
+                    Tanggal acara terkunci karena sudah ada pengajuan yang
+                    disetujui.
+                  </p>
+                )}
               </section>
 
               {/* Kartu 2: Instruksi pembayaran */}
@@ -950,7 +958,9 @@ export default function AcaraKontakPage({
                               'Pendaftaran dan transaksi baru akan ditutup, dan halaman feedback & evaluasi pasca-acara akan dibuka.',
                           })
                         }
-                        disabled={isCompleted || sedangUbahStatus}
+                        disabled={
+                          isCompleted || sedangUbahStatus || belumBisaSelesai
+                        }
                         className="py-2.5 px-3 rounded-xl bg-[#252320] border border-[#35322E] text-xs font-bold text-[#F3EFEA] hover:bg-[#2E2B27] disabled:opacity-40 transition"
                       >
                         Tandai Selesai
@@ -969,6 +979,14 @@ export default function AcaraKontakPage({
                         Batalkan acara
                       </button>
                     </div>
+
+                    {!isCompleted && belumBisaSelesai && (
+                      <p className="text-[11px] text-[#E8C587] leading-relaxed">
+                        Belum bisa ditandai Selesai: masih ada{' '}
+                        {pembayaranBelumTuntas.join(' dan ')}. Tuntaskan dulu di
+                        halaman Pembayaran.
+                      </p>
+                    )}
 
                     {/* Peringatan Pembatalan di Bawah Tombol */}
                     <p className="text-[11px] text-[#D97878] leading-relaxed">
@@ -1170,6 +1188,7 @@ export default function AcaraKontakPage({
             </div>
           )}
       </div>
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </KetuaLayout>
   );
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import Link from 'next/link';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
+import PopupGalat from '../../../../components/ketua/PopupGalat';
+import { buatGalat } from '../../../../components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -201,7 +202,7 @@ export default function PanitiaIzinPage({
         throw errInsert;
       }
 
-      const { data: targetProfil } = await supabase
+      const { data: targetProfil, error: errProfil } = await supabase
         .from('profiles')
         .select('id, full_name, phone_wa')
         .eq('id', memberBaru.user_id)
@@ -220,15 +221,18 @@ export default function PanitiaIzinPage({
       setEmailBaru('');
       setIzinDenahBaru(true);
       setIzinBayarBaru(false);
+      if (errProfil) {
+        setPesan(
+          buatGalat('Panitia ditambahkan, tetapi profilnya gagal dimuat', errProfil)
+        );
+        return;
+      }
       setPesan({
         jenis: 'sukses',
         teks: `${targetProfil?.full_name || targetEmail} berhasil ditambahkan sebagai panitia.`,
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menambahkan panitia.',
-      });
+      setPesan(buatGalat('Panitia gagal ditambahkan', err));
     } finally {
       setSedangTambah(false);
     }
@@ -272,10 +276,7 @@ export default function PanitiaIzinPage({
       if (error) throw error;
     } catch (err) {
       setAnggota(snapshotSebelumnya);
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal memperbarui izin panitia.',
-      });
+      setPesan(buatGalat('Izin panitia gagal diubah', err));
     } finally {
       setSedangUpdateId(null);
     }
@@ -307,10 +308,7 @@ export default function PanitiaIzinPage({
         } dihapus dari daftar panitia acara.`,
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menghapus panitia.',
-      });
+      setPesan(buatGalat('Panitia gagal dihapus', err));
     } finally {
       setSedangUpdateId(null);
     }
@@ -339,17 +337,9 @@ export default function PanitiaIzinPage({
           background:
             'radial-gradient(25% 20% at 0% 105%, rgba(201, 169, 122, 0.05) 0%, rgba(201, 169, 122, 0.025) 40%, rgba(201, 169, 122, 0.006) 75%, rgba(201, 169, 122, 0) 100%), radial-gradient(30% 25% at 100% -5%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0.035) 40%, rgba(229, 213, 188, 0.0084) 75%, rgba(229, 213, 188, 0) 100%), #131312',
         }}
-        className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
+        className="min-h-screen text-[#F3EFEA] p-6 md:px-8 md:pb-8 md:pt-7"
       >
         <div className="max-w-[1320px] mx-auto space-y-6">
-          <Link
-            href="/ketua"
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-          >
-            <span>←</span>
-            <span>Kembali ke Daftar Acara &amp; Draf</span>
-          </Link>
-
           {/* Header Halaman */}
           <div className="space-y-1.5">
             <div className="flex items-center gap-3 text-[11px] font-semibold tracking-[0.12em] uppercase text-[#9D968C]">
@@ -368,13 +358,10 @@ export default function PanitiaIzinPage({
           </div>
 
           {/* Notifikasi Feedback Umum */}
-          {pesan && (
+          {pesan?.jenis === 'sukses' && (
             <div
-              className={`p-3.5 rounded-2xl text-xs border ${
-                pesan.jenis === 'error'
-                  ? 'bg-[#2A1717] border-[#612828] text-[#F5B7B7]'
-                  : 'bg-[#16261E] border-[#264D39] text-[#A8E6C3]'
-              }`}
+              role="status"
+              className="p-3.5 rounded-2xl text-xs border bg-[#16261E] border-[#264D39] text-[#A8E6C3]"
             >
               {pesan.teks}
             </div>
@@ -615,6 +602,7 @@ export default function PanitiaIzinPage({
           </div>
         )}
       </div>
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </KetuaLayout>
   );
 }

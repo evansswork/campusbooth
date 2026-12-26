@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
+import PopupGalat from '../../../../components/ketua/PopupGalat';
+import { buatGalat } from '../../../../components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET } from '@/lib/storage';
+import { STATUS_PENGAJUAN } from '@/lib/label';
 
-const STATUS_MENUNGGU = ['pending', 'submitted', 'under_review', 'waiting_review'];
+const STATUS_MENUNGGU = ['submitted'];
 const STATUS_DISETUJUI = ['approved', 'accepted', 'awaiting_payment', 'payment_review', 'paid', 'confirmed', 'completed'];
 const STATUS_DITOLAK = ['rejected', 'declined'];
 
@@ -34,9 +36,10 @@ function ambilBarisBooth(kode) {
 
 function kategorikanStatus(status) {
   const s = String(status || '').toLowerCase();
+  if (STATUS_MENUNGGU.includes(s)) return 'pending';
   if (STATUS_DISETUJUI.includes(s)) return 'approved';
   if (STATUS_DITOLAK.includes(s)) return 'rejected';
-  return 'pending';
+  return 'ended'; // resigned, awaiting_refund, refunded
 }
 
 function formatRupiah(nilai) {
@@ -117,6 +120,15 @@ export async function getServerSideProps(context) {
     return {
       redirect: {
         destination: '/ketua',
+        permanent: false,
+      },
+    };
+  }
+
+  if (member.role !== 'ketua') {
+    return {
+      redirect: {
+        destination: `/ketua/acara/${acara.slug || acara.id}`,
         permanent: false,
       },
     };
@@ -303,7 +315,7 @@ export default function PengajuanPage({
   const bisaAmbilKeputusan = bolehKelola && !isDraft;
 
   const hitunganTab = useMemo(() => {
-    const res = { pending: 0, approved: 0, rejected: 0 };
+    const res = { pending: 0, approved: 0, rejected: 0, ended: 0 };
     daftar.forEach((item) => {
       const kat = kategorikanStatus(item.status);
       res[kat] += 1;
@@ -359,7 +371,7 @@ export default function PengajuanPage({
     const pathFile =
       item.proposal_path || item.proposal_file_path || item.document_path;
     if (!pathFile) {
-      setPesan({ jenis: 'error', teks: 'File proposal tidak ditemukan.' });
+      setPesan(buatGalat('Proposal gagal dibuka', 'File proposal tidak ditemukan.'));
       return;
     }
 
@@ -378,10 +390,7 @@ export default function PengajuanPage({
 
       window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal membuka file proposal.',
-      });
+      setPesan(buatGalat('Proposal gagal dibuka', err));
     } finally {
       setSedangBukaProposal(false);
     }
@@ -438,12 +447,7 @@ export default function PengajuanPage({
         teks: `Pengajuan ${itemTerpilih.business_name} disetujui.`,
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks:
-          err?.message ||
-          'Gagal menyetujui pengajuan. Pastikan acara berstatus Terbit dan pengajuan masih Menunggu Review.',
-      });
+      setPesan(buatGalat('Pengajuan gagal disetujui', err));
     } finally {
       setSedangProses(false);
     }
@@ -500,12 +504,7 @@ export default function PengajuanPage({
         teks: `Pengajuan ${itemTerpilih.business_name} telah ditolak.`,
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks:
-          err?.message ||
-          'Gagal menolak pengajuan. Pastikan acara berstatus Terbit dan pengajuan masih Menunggu Review.',
-      });
+      setPesan(buatGalat('Pengajuan gagal ditolak', err));
     } finally {
       setSedangProses(false);
     }
@@ -526,31 +525,27 @@ export default function PengajuanPage({
   const kodeBoothTerpilih =
     itemTerpilih?.booths?.code || itemTerpilih?.booth_code || '-';
 
-  const presetAlasanTolak = useMemo(() => {
-    const baris = ambilBarisBooth(kodeBoothTerpilih);
-    let jumlahTerisiBaris = 0;
+  const barisBooth = ambilBarisBooth(kodeBoothTerpilih);
+  const jumlahTerisiBaris = barisBooth
+    ? daftar.filter(
+        (item) =>
+          ['awaiting_payment', 'payment_review', 'confirmed'].includes(
+            String(item.status || '').toLowerCase()
+          ) &&
+          ambilBarisBooth(item.booths?.code || item.booth_code) === barisBooth
+      ).length
+    : 0;
+  const presetAlasanTolak =
+    jumlahTerisiBaris > 0
+      ? [
+          {
+            label: `Baris ${barisBooth} sudah terisi`,
+            template: `Baris ${barisBooth} sudah terisi ${jumlahTerisiBaris} tenant. Silakan ajukan booth di baris lain.`,
+          },
+          ...PRESET_ALASAN_TOLAK_DASAR,
+        ]
+      : PRESET_ALASAN_TOLAK_DASAR;
 
-    if (baris) {
-      jumlahTerisiBaris = daftar.filter((item) => {
-        const status = String(item.status || '').toLowerCase();
-        if (!['awaiting_payment', 'payment_review', 'confirmed'].includes(status)) {
-          return false;
-        }
-        const barisItem = ambilBarisBooth(item.booths?.code || item.booth_code);
-        return barisItem === baris;
-      }).length;
-    }
-
-    const presets = [];
-    if (baris && jumlahTerisiBaris > 0) {
-      presets.push({
-        label: `Baris ${baris} sudah terisi`,
-        template: `Baris ${baris} sudah terisi ${jumlahTerisiBaris} tenant. Silakan ajukan booth di baris lain.`,
-      });
-    }
-
-    return [...presets, ...PRESET_ALASAN_TOLAK_DASAR];
-  }, [daftar, kodeBoothTerpilih]);
   const lebarBoothM = itemTerpilih?.booths?.w_pct
     ? Math.max(1, Math.round((itemTerpilih.booths.w_pct / 100) * lebarLahan))
     : 3;
@@ -583,17 +578,9 @@ export default function PengajuanPage({
           background:
             'radial-gradient(25% 20% at 0% 105%, rgba(201, 169, 122, 0.05) 0%, rgba(201, 169, 122, 0.025) 40%, rgba(201, 169, 122, 0.006) 75%, rgba(201, 169, 122, 0) 100%), radial-gradient(30% 25% at 100% -5%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0.035) 40%, rgba(229, 213, 188, 0.0084) 75%, rgba(229, 213, 188, 0) 100%), #131312',
         }}
-        className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
+        className="min-h-screen text-[#F3EFEA] p-6 md:px-8 md:pb-8 md:pt-7"
       >
         <div className="max-w-[1320px] mx-auto space-y-6">
-          <Link
-            href="/ketua"
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-          >
-            <span>←</span>
-            <span>Kembali ke Daftar Acara &amp; Draf</span>
-          </Link>
-
           {/* Header Halaman + Filter Tab Kanan */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1.5">
@@ -619,7 +606,7 @@ export default function PengajuanPage({
               </p>
             </div>
 
-            {/* 3 Tab Filter Status */}
+            {/* Tab Filter Status */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -654,6 +641,19 @@ export default function PengajuanPage({
               >
                 Ditolak ({hitunganTab.rejected})
               </button>
+              {hitunganTab.ended > 0 && (
+                <button
+                  type="button"
+                  onClick={() => gantiTab('ended')}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                    tabAktif === 'ended'
+                      ? 'bg-[#F3EFEA] text-[#171715]'
+                      : 'bg-[#1C1B19] border border-[#2C2A27] text-[#B8B1A6] hover:text-[#F3EFEA]'
+                  }`}
+                >
+                  Mundur &amp; Refund ({hitunganTab.ended})
+                </button>
+              )}
             </div>
           </div>
 
@@ -700,13 +700,10 @@ export default function PengajuanPage({
           )}
 
           {/* Notifikasi Feedback Aksi */}
-          {pesan && (
+          {pesan?.jenis === 'sukses' && (
             <div
-              className={`p-3.5 rounded-2xl text-xs border ${
-                pesan.jenis === 'error'
-                  ? 'bg-[#2A1717] border-[#612828] text-[#F5B7B7]'
-                  : 'bg-[#16261E] border-[#264D39] text-[#A8E6C3]'
-              }`}
+              role="status"
+              className="p-3.5 rounded-2xl text-xs border bg-[#16261E] border-[#264D39] text-[#A8E6C3]"
             >
               {pesan.teks}
             </div>
@@ -843,6 +840,13 @@ export default function PengajuanPage({
                         Ditolak
                       </span>
                     )}
+                    {kategoriTerpilih === 'ended' && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#242320] border border-[#383632] text-[11px] font-semibold text-[#BDB7AC] shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#8C857B]" />
+                        {STATUS_PENGAJUAN[itemTerpilih.status]?.label ||
+                          itemTerpilih.status}
+                      </span>
+                    )}
                   </div>
 
                   {/* Kartu Booth + Harga Terkunci */}
@@ -923,12 +927,11 @@ export default function PengajuanPage({
                         {itemTerpilih.riwayat_tenant.length} reservasi selesai (
                         {itemTerpilih.riwayat_tenant[0].eventName}).{' '}
                         {itemTerpilih.riwayat_tenant[0].note ||
-                          'Evaluasi: hadir tepat waktu, kebersihan baik, tanpa insiden.'}
+                          'Belum dievaluasi.'}
                       </p>
                     ) : (
                       <p className="text-[11px] text-[#82C9A5] leading-relaxed">
-                        Tenant baru di CampusBooth (belum memiliki riwayat
-                        reservasi sebelumnya).
+                        Belum ada riwayat di acara yang kamu kelola.
                       </p>
                     )}
                   </div>
@@ -1094,6 +1097,7 @@ export default function PengajuanPage({
           </div>
         )}
       </div>
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </KetuaLayout>
   );
 }

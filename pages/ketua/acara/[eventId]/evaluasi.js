@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import Link from 'next/link';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
+import PopupGalat from '../../../../components/ketua/PopupGalat';
+import { buatGalat } from '../../../../components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -30,6 +31,10 @@ function ekstrakBarisBooth(kode) {
     .match(/^([A-Z]+)/);
   return match ? match[1] : 'LAINNYA';
 }
+
+// Kolom events.visitor_count belum ada di database, jadi kartunya disembunyikan
+// dulu. Ubah ke true setelah kolomnya tersedia.
+const TAMPILKAN_PENGUNJUNG = false;
 
 export async function getServerSideProps(context) {
   const auth = await requireUser(context);
@@ -476,10 +481,7 @@ export default function SetelahAcaraPage({
         teks: 'Jumlah pengunjung berhasil diperbarui.',
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menyimpan jumlah pengunjung.',
-      });
+      setPesan(buatGalat('Jumlah pengunjung gagal disimpan', err));
     } finally {
       setSimpanPengunjung(false);
     }
@@ -493,10 +495,12 @@ export default function SetelahAcaraPage({
       itemTerpilih.restrict_future &&
       !String(itemTerpilih.restrict_reason || '').trim()
     ) {
-      setPesan({
-        jenis: 'error',
-        teks: 'Harap isi alasan pembatasan pengajuan tenant sebelum menyimpan.',
-      });
+      setPesan(
+        buatGalat(
+          'Evaluasi belum bisa disimpan',
+          'Harap isi alasan pembatasan pengajuan tenant sebelum menyimpan.'
+        )
+      );
       return;
     }
 
@@ -509,10 +513,12 @@ export default function SetelahAcaraPage({
       !itemTerpilih.was_reported &&
       alasanLaporan.length < 10
     ) {
-      setPesan({
-        jenis: 'error',
-        teks: 'Untuk melaporkan ke Superadmin, isi catatan insiden atau alasan pembatasan minimal 10 karakter.',
-      });
+      setPesan(
+        buatGalat(
+          'Laporan belum bisa dikirim',
+          'Untuk melaporkan ke Superadmin, isi catatan insiden atau alasan pembatasan minimal 10 karakter.'
+        )
+      );
       return;
     }
 
@@ -531,6 +537,10 @@ export default function SetelahAcaraPage({
       report_superadmin: Boolean(itemTerpilih.report_superadmin),
     };
 
+    // Evaluasi, pembatasan, dan laporan disimpan berurutan. Judul galat mengikuti
+    // langkah yang gagal supaya Ketua tahu bagian mana yang sudah tersimpan.
+    let judulGagal = 'Evaluasi gagal disimpan';
+
     try {
       const supabase = createClient();
 
@@ -546,6 +556,7 @@ export default function SetelahAcaraPage({
       if (errEval) throw errEval;
 
       if (payloadEval.restrict_future && itemTerpilih.tenant_id) {
+        judulGagal = 'Evaluasi tersimpan, tetapi tenant gagal dibatasi';
         const { error: errRestrict } = await supabase.rpc('restrict_tenant', {
           p_event_id: acara.id,
           p_tenant_id: itemTerpilih.tenant_id,
@@ -557,6 +568,7 @@ export default function SetelahAcaraPage({
         itemTerpilih.was_restricted &&
         itemTerpilih.tenant_id
       ) {
+        judulGagal = 'Evaluasi tersimpan, tetapi pembatasan gagal dicabut';
         const { error: errUnrestrict } = await supabase.rpc('unrestrict_tenant', {
           p_event_id: acara.id,
           p_tenant_id: itemTerpilih.tenant_id,
@@ -569,6 +581,7 @@ export default function SetelahAcaraPage({
         !itemTerpilih.was_reported &&
         itemTerpilih.tenant_id
       ) {
+        judulGagal = 'Evaluasi tersimpan, tetapi laporan gagal dikirim';
         const { error: errReport } = await supabase.rpc('report_tenant', {
           p_event_id: acara.id,
           p_tenant_id: itemTerpilih.tenant_id,
@@ -597,10 +610,7 @@ export default function SetelahAcaraPage({
         teks: `Evaluasi untuk ${itemTerpilih.business_name} (${itemTerpilih.booth_code}) berhasil disimpan.`,
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menyimpan evaluasi tenant.',
-      });
+      setPesan(buatGalat(judulGagal, err));
     } finally {
       setSedangSimpanEval(false);
     }
@@ -626,17 +636,9 @@ export default function SetelahAcaraPage({
           background:
             'radial-gradient(25% 20% at 0% 105%, rgba(201, 169, 122, 0.05) 0%, rgba(201, 169, 122, 0.025) 40%, rgba(201, 169, 122, 0.006) 75%, rgba(201, 169, 122, 0) 100%), radial-gradient(30% 25% at 100% -5%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0.035) 40%, rgba(229, 213, 188, 0.0084) 75%, rgba(229, 213, 188, 0) 100%), #131312',
         }}
-        className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
+        className="min-h-screen text-[#F3EFEA] p-6 md:px-8 md:pb-8 md:pt-7"
       >
         <div className="max-w-[1320px] mx-auto space-y-6">
-          <Link
-            href="/ketua"
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-          >
-            <span>←</span>
-            <span>Kembali ke Daftar Acara &amp; Draf</span>
-          </Link>
-
           {/* Header Halaman + Toggle Tampilan + Progress Pill */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1.5">
@@ -736,21 +738,22 @@ export default function SetelahAcaraPage({
           </div>
 
           {/* Notifikasi Feedback */}
-          {pesan && (
+          {pesan?.jenis === 'sukses' && (
             <div
-              className={`p-3.5 rounded-2xl text-xs border ${
-                pesan.jenis === 'error'
-                  ? 'bg-[#2A1717] border-[#612828] text-[#F5B7B7]'
-                  : 'bg-[#16261E] border-[#264D39] text-[#A8E6C3]'
-              }`}
+              role="status"
+              className="p-3.5 rounded-2xl text-xs border bg-[#16261E] border-[#264D39] text-[#A8E6C3]"
             >
               {pesan.teks}
             </div>
           )}
 
-          {/* 5 Kartu Ringkasan Metrik (Muncul saat Mode Daftar) */}
+          {/* Kartu Ringkasan Metrik (Muncul saat Mode Daftar) */}
           {modeTampilan === 'daftar' && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            <div className={`grid grid-cols-2 gap-4 ${
+                TAMPILKAN_PENGUNJUNG
+                  ? 'sm:grid-cols-3 lg:grid-cols-5'
+                  : 'lg:grid-cols-4'
+              }`}>
               <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2">
                 <p className="text-xs text-[#9D968C]">Respons feedback</p>
                 <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
@@ -783,47 +786,49 @@ export default function SetelahAcaraPage({
                 <p className="text-[11px] text-[#7D766D]">rata-rata</p>
               </div>
 
-              <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2 col-span-2 sm:col-span-1">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs text-[#9D968C]">Pengunjung</p>
-                  {!editPengunjung && bolehKelola && (
-                    <button
-                      type="button"
-                      onClick={() => setEditPengunjung(true)}
-                      className="text-[10px] text-[#E5D5BC] hover:underline"
-                    >
-                      Ubah
-                    </button>
-                  )}
-                </div>
+              {TAMPILKAN_PENGUNJUNG && (
+                <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2 col-span-2 sm:col-span-1">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-[#9D968C]">Pengunjung</p>
+                    {!editPengunjung && bolehKelola && (
+                      <button
+                        type="button"
+                        onClick={() => setEditPengunjung(true)}
+                        className="text-[10px] text-[#E5D5BC] hover:underline"
+                      >
+                        Ubah
+                      </button>
+                    )}
+                  </div>
 
-                {editPengunjung ? (
-                  <form
-                    onSubmit={handleSimpanPengunjung}
-                    className="flex items-center gap-1.5 pt-1"
-                  >
-                    <input
-                      type="number"
-                      min="0"
-                      value={inputPengunjung}
-                      onChange={(e) => setInputPengunjung(e.target.value)}
-                      className="w-full px-2.5 py-1 rounded-lg bg-[#1C1B19] border border-[#38342F] text-sm font-bold text-[#F7F4EF] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={simpanPengunjung}
-                      className="px-2.5 py-1 rounded-lg bg-[#E5D5BC] text-[#171614] text-[11px] font-bold"
+                  {editPengunjung ? (
+                    <form
+                      onSubmit={handleSimpanPengunjung}
+                      className="flex items-center gap-1.5 pt-1"
                     >
-                      OK
-                    </button>
-                  </form>
-                ) : (
-                  <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
-                    {formatAngka(ringkasan.visitors)}
-                  </p>
-                )}
-                <p className="text-[11px] text-[#7D766D]">dicatat panitia</p>
-              </div>
+                      <input
+                        type="number"
+                        min="0"
+                        value={inputPengunjung}
+                        onChange={(e) => setInputPengunjung(e.target.value)}
+                        className="w-full px-2.5 py-1 rounded-lg bg-[#1C1B19] border border-[#38342F] text-sm font-bold text-[#F7F4EF] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={simpanPengunjung}
+                        className="px-2.5 py-1 rounded-lg bg-[#E5D5BC] text-[#171614] text-[11px] font-bold"
+                      >
+                        OK
+                      </button>
+                    </form>
+                  ) : (
+                    <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
+                      {formatAngka(ringkasan.visitors)}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-[#7D766D]">dicatat panitia</p>
+                </div>
+              )}
             </div>
           )}
 
@@ -1364,6 +1369,7 @@ export default function SetelahAcaraPage({
           </div>
         </div>
       </div>
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </KetuaLayout>
   );
 }

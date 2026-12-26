@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
-import { Logo } from '../../../components/ketua/Icon';
+import { Ikon, Logo } from '../../../components/ketua/Icon';
+import PopupGalat from '../../../components/ketua/PopupGalat';
+import { buatGalat } from '../../../components/ketua/pesanGalat';
 
 function formatRentangTanggal(startStr, endStr) {
   if (!startStr) return 'Tanggal belum diatur';
@@ -190,7 +192,7 @@ export default function PortalSemuaAcaraPage({
   const [bukaModalBuat, setBukaModalBuat] = useState(false);
   const [langkahWizard, setLangkahWizard] = useState(1);
   const [sedangMenyimpan, setSedangMenyimpan] = useState(false);
-  const [errorForm, setErrorForm] = useState('');
+  const [pesan, setPesan] = useState(null);
 
   const [form, setForm] = useState({
     name: '',
@@ -235,9 +237,14 @@ export default function PortalSemuaAcaraPage({
 
   async function handleSimpanAcara(lanjutKeDenah) {
     if (!bisaBuatAcara) return;
-    setErrorForm('');
+    setPesan(null);
     if (!form.name.trim() || !form.start_date) {
-      setErrorForm('Nama acara dan tanggal mulai wajib diisi.');
+      setPesan(
+        buatGalat(
+          'Draf belum bisa disimpan',
+          'Nama acara dan tanggal mulai wajib diisi.'
+        )
+      );
       setLangkahWizard(1);
       return;
     }
@@ -301,7 +308,7 @@ export default function PortalSemuaAcaraPage({
       setBukaModalBuat(false);
       setLangkahWizard(1);
     } catch (err) {
-      setErrorForm(err.message || 'Gagal menyimpan draf acara.');
+      setPesan(buatGalat('Draf acara gagal disimpan', err));
     } finally {
       setSedangMenyimpan(false);
     }
@@ -318,7 +325,7 @@ export default function PortalSemuaAcaraPage({
       {/* Top Navbar */}
       <header className="border-b border-[#24221F] bg-[#141312]/90 backdrop-blur sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <Link
               href="/"
               className="flex items-center gap-2.5 text-[#F7F4EF] font-extrabold tracking-wider text-xs"
@@ -326,18 +333,29 @@ export default function PortalSemuaAcaraPage({
               <Logo size={22} />
               <span>CAMPUSBOOTH</span>
             </Link>
-            <span className="text-[#3C3832]">/</span>
-            <span className="text-xs text-[#9D968C]">Ruang Kerja Panitia</span>
+            <span className="hidden sm:inline text-[#3C3832]">/</span>
+            <span className="hidden sm:inline text-xs text-[#9D968C]">
+              Ruang Kerja Panitia
+            </span>
           </div>
 
-          <div className="flex items-center gap-3 text-xs">
-            <span className="font-semibold text-[#E8E3DA] hidden sm:inline">
+          <div className="min-w-0 flex items-center gap-2 sm:gap-3 text-xs">
+            <Link
+              href="/"
+              aria-label="Beranda publik"
+              title="Beranda publik"
+              className="self-stretch shrink-0 inline-flex items-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
+            >
+              <Ikon nama="rumah" size={16} />
+              <span className="hidden sm:inline">Beranda publik</span>
+            </Link>
+            <span className="min-w-0 truncate font-semibold text-[#E8E3DA] hidden sm:inline">
               {profil?.full_name}
             </span>
             <button
               type="button"
               onClick={handleKeluar}
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#6B2A2A] text-[13px] font-medium text-[#EFE5D1] hover:text-[#F5B7B7] transition"
+              className="shrink-0 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#6B2A2A] text-[13px] font-medium text-[#EFE5D1] hover:text-[#F5B7B7] transition"
             >
               Keluar
             </button>
@@ -347,16 +365,6 @@ export default function PortalSemuaAcaraPage({
 
       {/* Konten Utama */}
       <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
-        <div>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-          >
-            <span>←</span>
-            <span>Kembali ke Halaman Utama</span>
-          </Link>
-        </div>
-
         {/* Header Portal */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-2">
@@ -379,7 +387,7 @@ export default function PortalSemuaAcaraPage({
             <button
               type="button"
               onClick={() => {
-                setErrorForm('');
+                setPesan(null);
                 setLangkahWizard(1);
                 setBukaModalBuat(true);
               }}
@@ -457,7 +465,7 @@ export default function PortalSemuaAcaraPage({
                 <button
                   type="button"
                   onClick={() => {
-                    setErrorForm('');
+                    setPesan(null);
                     setLangkahWizard(1);
                     setBukaModalBuat(true);
                   }}
@@ -567,12 +575,6 @@ export default function PortalSemuaAcaraPage({
                 Tutup ✕
               </button>
             </div>
-
-            {errorForm && (
-              <div className="p-3 rounded-xl bg-[#2A1717] border border-[#612828] text-xs text-[#F5B7B7]">
-                {errorForm}
-              </div>
-            )}
 
             {/* LANGKAH 1: INFO DASAR */}
             {langkahWizard === 1 && (
@@ -867,6 +869,8 @@ export default function PortalSemuaAcaraPage({
           </div>
         </div>
       )}
+
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </div>
   );
-} 
+}
