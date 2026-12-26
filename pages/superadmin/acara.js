@@ -23,6 +23,7 @@ function formatTanggal(dateStr) {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Asia/Jakarta',
   });
 }
 
@@ -216,7 +217,7 @@ export default function SuperadminAcaraPage({ profil, events }) {
                       )}
                     </td>
                   </tr>
-                ))
+               ))
               )}
             </tbody>
           </table>

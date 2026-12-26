@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
+import PopupGalat from '@/components/ketua/PopupGalat';
+import { buatGalat } from '@/components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -49,6 +51,27 @@ export async function getServerSideProps(context) {
     accountsById[a.user_id] = a;
   });
 
+  // Pelapor dan tenant belum tentu ada di 20 akun pertama, jadi namanya diambil
+  // langsung dari profiles.
+  const userIds = Array.from(
+    new Set(
+      (reports || []).flatMap((r) => [r.tenant_id, r.reported_by]).filter(Boolean)
+    )
+  );
+  const profilesById = {};
+  if (userIds.length > 0) {
+    const { data: profileList, error: errProfiles } = await supabase
+      .from('profiles')
+      .select('id, full_name')
+      .in('id', userIds);
+    if (errProfiles) {
+      console.error('[superadmin/akun] Gagal memuat profiles:', errProfiles);
+    }
+    (profileList || []).forEach((p) => {
+      profilesById[p.id] = p;
+    });
+  }
+
   const eventsById = {};
   (events || []).forEach((ev) => {
     eventsById[ev.id] = ev;
@@ -56,9 +79,9 @@ export async function getServerSideProps(context) {
 
   const pendingReports = (reports || []).map((r) => ({
     ...r,
-    tenant_name: accountsById[r.tenant_id]?.full_name || 'Tenant',
+    tenant_name: profilesById[r.tenant_id]?.full_name || 'Tenant',
     tenant_email: accountsById[r.tenant_id]?.email || '',
-    reporter_name: accountsById[r.reported_by]?.full_name || 'Ketua Acara',
+    reporter_name: profilesById[r.reported_by]?.full_name || 'Ketua Acara',
     event_name: eventsById[r.source_event_id]?.name || 'Acara',
   }));
 
@@ -104,7 +127,7 @@ export default function SuperadminAkunPage({
     setLoading(false);
 
     if (error) {
-      setPesan({ tipe: 'error', teks: error.message });
+      setPesan(buatGalat('Daftar akun gagal dimuat', error));
       return;
     }
     setAccounts(data || []);
@@ -125,16 +148,17 @@ export default function SuperadminAkunPage({
     setSubmittingChair(false);
 
     if (error) {
-      setPesan({ tipe: 'error', teks: error.message });
+      setPesan(buatGalat('Akses Ketua gagal diberikan', error));
       return;
     }
 
     setEmailInput('');
+    // Muat ulang lebih dulu: fetchAccounts mengosongkan pesan saat dimulai
+    fetchAccounts(search, offset);
     setPesan({
-      tipe: 'sukses',
+      jenis: 'sukses',
       teks: `Akses Ketua Acara berhasil diberikan ke ${email}.`,
     });
-    fetchAccounts(search, offset);
   };
 
   const handleToggleChair = async (akun) => {
@@ -153,7 +177,12 @@ export default function SuperadminAkunPage({
     setActionEmail(null);
 
     if (error) {
-      setPesan({ tipe: 'error', teks: error.message });
+      setPesan(
+        buatGalat(
+          grant ? 'Akses Ketua gagal diberikan' : 'Akses Ketua gagal dicabut',
+          error
+        )
+      );
       return;
     }
 
@@ -163,7 +192,7 @@ export default function SuperadminAkunPage({
       )
     );
     setPesan({
-      tipe: 'sukses',
+      jenis: 'sukses',
       teks: grant
         ? `Akses Ketua diberikan ke ${akun.email}.`
         : `Akses Ketua dicabut dari ${akun.email}.`,
@@ -181,13 +210,13 @@ export default function SuperadminAkunPage({
     setReviewingId(null);
 
     if (error) {
-      setPesan({ tipe: 'error', teks: error.message });
+      setPesan(buatGalat('Laporan gagal ditinjau', error));
       return;
     }
 
     setPendingReports((prev) => prev.filter((r) => r.id !== reportId));
     setPesan({
-      tipe: 'sukses',
+      jenis: 'sukses',
       teks:
         status === 'terverifikasi'
           ? 'Laporan diverifikasi. Penanda Perlu Ditinjau aktif untuk tenant ini.'
@@ -207,18 +236,15 @@ export default function SuperadminAkunPage({
           </span>
           <span className="h-[1px] w-10 bg-[#6B665D]" />
         </div>
-        <h1 className="text-[32px] md:text-[36px] font-extrabold tracking-tight text-[#F4EFE6]">
+        <h1 className="text-[32px] font-extrabold tracking-tight text-[#F4EFE6]">
           Penunjukan Ketua &amp; laporan
         </h1>
       </div>
 
-      {pesan && (
+      {pesan?.jenis === 'sukses' && (
         <div
-          className={`mb-5 px-4 py-3 rounded-xl text-[13px] border ${
-            pesan.tipe === 'error'
-              ? 'bg-[#2A1818] border-[#6B2A2A] text-[#F5B7B7]'
-              : 'bg-[#1A261E] border-[#2E593B] text-[#B7E4C7]'
-          }`}
+          role="status"
+          className="mb-5 px-4 py-3 rounded-xl text-[13px] border bg-[#1A261E] border-[#2E593B] text-[#B7E4C7]"
         >
           {pesan.teks}
         </div>
@@ -484,6 +510,7 @@ export default function SuperadminAkunPage({
           </div>
         </div>
       </div>
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </SuperadminLayout>
   );
 }

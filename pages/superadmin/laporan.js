@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
+import PopupGalat from '@/components/ketua/PopupGalat';
+import { buatGalat } from '@/components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -92,6 +94,7 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
   const [selected, setSelected] = useState(null);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [pesan, setPesan] = useState(null);
 
   const filtered = reports.filter((r) =>
     filterStatus === 'semua' ? true : r.status === filterStatus
@@ -107,7 +110,14 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
     });
     setSubmitting(false);
     if (error) {
-      alert(error.message);
+      setPesan(
+        buatGalat(
+          status === 'terverifikasi'
+            ? 'Laporan gagal diverifikasi'
+            : 'Laporan gagal ditolak',
+          error
+        )
+      );
       return;
     }
     setReports((prev) =>
@@ -271,6 +281,7 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
           </div>
         </div>
       )}
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </SuperadminLayout>
   );
 }
