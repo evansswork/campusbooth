@@ -7,6 +7,9 @@ const bentuk = {
   panitia: "M10 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M2 17c0-3 2-4.5 5-4.5s5 1.5 5 4.5 M13 4.2a3 3 0 0 1 0 5.6 M14.5 12.8c2.2.5 3.5 2 3.5 4.2",
   evaluasi: "M10 2.5l2.3 4.7 5.2.7-3.8 3.6.9 5.2-4.6-2.5-4.6 2.5.9-5.2-3.8-3.6 5.2-.7z",
   bawah: "M5 8l5 5 5-5",
+  rumah: "M3 9l7-6 7 6 M5 7.5V17h10V7.5 M8 17v-5h4v5",
+  daftar: "M3 4.5h2v2H3z M3 9h2v2H3z M3 13.5h2v2H3z M8.5 5.5H17 M8.5 10H17 M8.5 14.5H17",
+  kiri: "M16 10H4 M9 5l-5 5 5 5",
 };
 
 export function Ikon({ nama, size = 18 }) {

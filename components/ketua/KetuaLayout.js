@@ -262,7 +262,7 @@ export default function KetuaLayout({
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        <div>
+        <div className="min-h-0 flex flex-col overflow-y-auto md:overflow-visible">
           {/* Brand Logo */}
           <Link
             href="/ketua/acara"
@@ -270,7 +270,7 @@ export default function KetuaLayout({
               setDropdownOpen(false);
               setMobileOpen(false);
             }}
-            className="px-6 pt-6 pb-4 flex items-center gap-3 hover:opacity-90 transition"
+            className="shrink-0 px-6 pt-6 pb-4 flex items-center gap-3 hover:opacity-90 transition"
           >
             <Logo />
             <span className="text-xs font-bold tracking-[0.18em] text-[#E5D5BC]">
@@ -278,8 +278,23 @@ export default function KetuaLayout({
             </span>
           </Link>
 
+          {/* Keluar dari acara ini: tombol, bukan item menu */}
+          <div className="shrink-0 px-4 mb-3">
+            <Link
+              href="/ketua"
+              onClick={() => {
+                setDropdownOpen(false);
+                setMobileOpen(false);
+              }}
+              className="w-full h-9 flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border border-[#2C2A27] bg-[#1B1A18] hover:bg-[#262522] hover:border-[#3E3B36] text-[13px] font-semibold text-[#EFE5D1] transition"
+            >
+              <Ikon nama="kiri" size={16} />
+              <span>Keluar ke daftar acara</span>
+            </Link>
+          </div>
+
           {/* Switcher Acara & Peran (K20) */}
-          <div ref={dropdownRef} className="px-4 mb-4 relative">
+          <div ref={dropdownRef} className="shrink-0 px-4 mb-4 relative">
             <button
               type="button"
               onClick={() => setDropdownOpen((prev) => !prev)}
@@ -408,9 +423,21 @@ export default function KetuaLayout({
                       setDropdownOpen(false);
                       setMobileOpen(false);
                     }}
-                    className="block px-2.5 py-2 rounded-xl text-xs font-medium text-[#E5D5BC] hover:bg-white/10 transition"
+                    className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#D6D0C7] hover:bg-white/10 hover:text-white transition"
                   >
-                    ← Kembali ke Daftar Acara &amp; Draf
+                    <svg
+                      className="w-4 h-4 text-[#9D968C] shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                    </svg>
+                    <span>Semua acara &amp; Draf</span>
                   </Link>
                 </div>
 
@@ -423,7 +450,7 @@ export default function KetuaLayout({
           </div>
 
           {/* Navigasi Utama (K21) */}
-          <nav className="px-3 space-y-1 overflow-y-auto">
+          <nav className="shrink-0 md:shrink md:min-h-0 px-3 space-y-1 overflow-y-auto">
             {visibleMenus.map((item) => {
               const isActive = router.asPath.split('?')[0] === item.href;
               return (
@@ -446,7 +473,7 @@ export default function KetuaLayout({
         </div>
 
         {/* Kartu Profil Bawah */}
-        <div className="p-4 border-t border-white/10">
+        <div className="shrink-0 p-4 border-t border-white/10">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-full bg-[#E5D5BC]/20 text-[#E5D5BC] flex items-center justify-center text-xs font-bold shrink-0">

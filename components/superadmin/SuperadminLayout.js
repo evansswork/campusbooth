@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { createClient } from '@/lib/supabase/component';
+import { Ikon } from '@/components/ketua/Icon';
 
 export default function SuperadminLayout({
   children,
@@ -99,6 +100,17 @@ export default function SuperadminLayout({
               );
             })}
           </nav>
+
+          {/* Keluar dari area Superadmin */}
+          <div className="mt-3 pt-3 border-t border-[#262522]">
+            <Link
+              href="/"
+              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] font-medium text-[#BDB7AC] hover:bg-[#1B1A18] hover:text-[#F2EEE6] transition"
+            >
+              <Ikon nama="rumah" size={16} />
+              <span>Beranda publik</span>
+            </Link>
+          </div>
         </div>
 
         {/* Profile Footer */}
@@ -130,14 +142,7 @@ export default function SuperadminLayout({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-5">
-        <Link
-          href="/"
-          className="mb-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-        >
-          <span>←</span>
-          <span>Kembali ke beranda publik</span>
-        </Link>
+      <main className="flex-1 p-5 md:pt-6">
         {children}
       </main>
     </div>
