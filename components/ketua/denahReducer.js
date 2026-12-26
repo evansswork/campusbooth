@@ -2,6 +2,10 @@ function buatIdSementara() {
   return `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export function idSementara(id) {
+  return String(id).startsWith('tmp-');
+}
+
 function batasiAngka(nilai, min, max) {
   return Math.min(Math.max(Number(nilai) || 0, min), max);
 }
@@ -107,17 +111,43 @@ export function buatStateAwalDenah(boothsAwal = []) {
     future: [],
     selectedId: normalisasi[0]?.id || null,
     dirty: false,
+    // Susunan booth sebelum geser/ubah ukuran dimulai; null bila tidak sedang digeser.
+    sebelumGeser: null,
   };
 }
 
 function simpanKeRiwayat(state, presentBaru, selectedIdBaru = state.selectedId) {
   return {
     ...state,
-    past: [...state.past.slice(-29), state.present],
+    past: [...state.past.slice(-29), state.sebelumGeser || state.present],
     present: presentBaru,
     future: [],
     selectedId: selectedIdBaru,
     dirty: true,
+    sebelumGeser: null,
+  };
+}
+
+// Setelah simpan, ID sementara diganti ID asli dari server (dicocokkan lewat kode
+// booth, yang unik per acara). Booth yang sudah terhapus di server tetapi masih ada
+// di riwayat undo diberi ID sementara, supaya bisa disimpan lagi sebagai booth baru.
+function buatPenyamaId(dikirim, boothsServer) {
+  const normal = (kode) => (kode || '').trim().toLowerCase();
+  const idServer = new Set(boothsServer.map((b) => b.id));
+  const idPerKode = new Map(boothsServer.map((b) => [normal(b.code), b.id]));
+  const idPengganti = new Map();
+
+  dikirim.forEach((b) => {
+    const idAsli = idPerKode.get(normal(b.code));
+    if (idSementara(b.id) && idAsli) idPengganti.set(b.id, idAsli);
+  });
+
+  return (booth) => {
+    if (!idPengganti.has(booth.id)) {
+      if (idSementara(booth.id) || idServer.has(booth.id)) return booth;
+      idPengganti.set(booth.id, buatIdSementara());
+    }
+    return { ...booth, id: idPengganti.get(booth.id) };
   };
 }
 
@@ -195,7 +225,16 @@ export function denahReducer(state, action) {
         );
         return { ...b, x_pct: x, y_pct: y, w_pct: lebar, h_pct: tinggi };
       });
-      return { ...state, present: presentBaru };
+      return {
+        ...state,
+        present: presentBaru,
+        sebelumGeser: state.sebelumGeser || state.present,
+      };
+    }
+
+    case 'BATAL_GESER': {
+      if (!state.sebelumGeser) return state;
+      return { ...state, present: state.sebelumGeser, sebelumGeser: null };
     }
 
     case 'UBAH_ATRIBUT_BOOTH': {
@@ -220,7 +259,7 @@ export function denahReducer(state, action) {
     }
 
     case 'UNDO': {
-      if (state.past.length === 0) return state;
+      if (state.sebelumGeser || state.past.length === 0) return state;
       const sebelumnya = state.past[state.past.length - 1];
       const sisaPast = state.past.slice(0, -1);
       return {
@@ -233,7 +272,7 @@ export function denahReducer(state, action) {
     }
 
     case 'REDO': {
-      if (state.future.length === 0) return state;
+      if (state.sebelumGeser || state.future.length === 0) return state;
       const berikutnya = state.future[0];
       const sisaFuture = state.future.slice(1);
       return {
@@ -246,9 +285,22 @@ export function denahReducer(state, action) {
     }
 
     case 'TANDAI_TERSIMPAN': {
+      const { dikirim, booths } = action;
+      // Perubahan yang dibuat selagi menyimpan belum ikut terkirim.
+      const dirty = dikirim ? state.present !== dikirim : false;
+      if (!dikirim || !Array.isArray(booths)) return { ...state, dirty };
+
+      const samakanId = buatPenyamaId(dikirim, booths);
       return {
         ...state,
-        dirty: false,
+        past: state.past.map((daftar) => daftar.map(samakanId)),
+        present: state.present.map(samakanId),
+        future: state.future.map((daftar) => daftar.map(samakanId)),
+        sebelumGeser: state.sebelumGeser?.map(samakanId) || null,
+        selectedId: state.selectedId
+          ? samakanId({ id: state.selectedId }).id
+          : null,
+        dirty,
       };
     }
 

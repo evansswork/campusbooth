@@ -1,13 +1,16 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
+import { warnaBooth } from '../../../../components/ketua/PratinjauBooth';
+import PopupGalat from '../../../../components/ketua/PopupGalat';
+import { buatGalat } from '../../../../components/ketua/pesanGalat';
 import {
   denahReducer,
   buatStateAwalDenah,
   validasiBooths,
+  idSementara,
 } from '../../../../components/ketua/denahReducer';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
@@ -91,6 +94,10 @@ export async function getServerSideProps(context) {
     ? createSupabaseAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL, secretKey)
     : supabase;
 
+  // RLS hanya mengizinkan Ketua dan panitia verifikasi membaca pengajuan.
+  const bolehBacaPengajuan =
+    member.role === 'ketua' || Boolean(member.can_verify_payment);
+
   // 1. Ambil booths, pengajuan (pakai dbRead agar lolos RLS Panitia Denah), dan view publik sebagai fallback
   const [
     { data: booths, error: errBooths },
@@ -122,6 +129,16 @@ export async function getServerSideProps(context) {
   }
   if (errStatusPublik) {
     console.error('[denah] Gagal memuat public_booth_status:', errStatusPublik);
+  }
+
+  // Tanpa kunci server, Panitia Denah menerima [] tanpa error sama sekali.
+  const galatStatusBooth = Boolean(
+    errPengajuan || (!secretKey && !bolehBacaPengajuan)
+  );
+  if (!secretKey && !bolehBacaPengajuan) {
+    console.error(
+      '[denah] SUPABASE_SECRET_KEY belum diisi, status pengajuan booth tidak bisa dibaca untuk Panitia Denah.'
+    );
   }
 
   const publicStatusMap = new Map();
@@ -213,13 +230,17 @@ export async function getServerSideProps(context) {
       }
       daftarMenungguPerBooth[a.booth_id].push({
         id: a.id,
-        business_name: a.business_name || 'Calon Tenant',
+        business_name:
+          (bolehBacaPengajuan && a.business_name) || 'Calon Tenant',
         status: a.status,
       });
     } else if (STATUS_DISETUJUI.includes(a.status)) {
       infoTenantFiksPerBooth[a.booth_id] = {
         id: a.id,
-        business_name: a.business_name || 'Tenant Terisi',
+        business_name:
+          ((bolehBacaPengajuan || a.status === 'confirmed') &&
+            a.business_name) ||
+          'Tenant Terisi',
         status: a.status,
       };
     }
@@ -291,6 +312,7 @@ export async function getServerSideProps(context) {
       boothTerisiAwal,
       urlGambarDenah,
       totalPengajuanTersimpan,
+      galatStatusBooth,
     },
   };
 }
@@ -463,6 +485,7 @@ export default function DenahPage({
   boothTerisiAwal = [],
   urlGambarDenah: urlAwal,
   totalPengajuanTersimpan = 0,
+  galatStatusBooth = false,
 }) {
   const router = useRouter();
   const kanvasRef = useRef(null);
@@ -511,6 +534,22 @@ export default function DenahPage({
   const [modalPerubahan, setModalPerubahan] = useState(false);
   const [boothsTerbaruServer, setBoothsTerbaruServer] = useState([]);
   const [sedangMuatUlang, setSedangMuatUlang] = useState(false);
+  // Objek `acaraAwal` lama selama menunggu data segar dari server.
+  const [acaraSebelumMuat, setAcaraSebelumMuat] = useState(null);
+
+  // Data segar dari getServerSideProps (termasuk status kunci tiap booth) sudah
+  // tiba, jadi isi editor diganti dengan versi server.
+  if (acaraSebelumMuat && acaraAwal !== acaraSebelumMuat) {
+    setAcaraSebelumMuat(null);
+    setAcara(acaraAwal);
+    setUrlGambar(urlAwal);
+    setDaftarModerasi(boothTerisiAwal);
+    setLebarMeter(acaraAwal.area_width_m || 40);
+    setPanjangMeter(acaraAwal.area_length_m || 25);
+    dispatch({ type: 'RESET_DARI_SERVER', booths: boothsAwal });
+    setKonflikInfo(null);
+    setModalPerubahan(false);
+  }
 
   const validasi = validasiBooths(state.present);
   const boothTerpilih =
@@ -523,6 +562,10 @@ export default function DenahPage({
     (b) => !b.is_booked && (b.pending_count || 0) > 0
   ).length;
   const jumlahTerisi = state.present.filter((b) => b.is_booked).length;
+
+  const lahanTerkunci = Boolean(acara.first_approved_at);
+  const alasanLahanTerkunci =
+    'Terkunci karena sudah ada pengajuan yang disetujui';
 
   const pernahTerbit = Boolean(
     acara.status === 'published' ||
@@ -594,11 +637,16 @@ export default function DenahPage({
   async function periksaVersiTerbaruServer(versiServerHint = null) {
     try {
       const supabase = createClient();
-      const { data: ev } = await supabase
+      const { data: ev, error: errVersi } = await supabase
         .from('events')
         .select('map_version')
         .eq('id', acara.id)
         .single();
+
+      if (errVersi) {
+        console.error('[denah] Gagal memeriksa versi denah:', errVersi);
+        setPesan(buatGalat('Versi denah gagal diperiksa', errVersi));
+      }
 
       const versiLokal = acara.map_version ?? 1;
       const versiServer = versiServerHint ?? ev?.map_version ?? versiLokal;
@@ -633,6 +681,9 @@ export default function DenahPage({
 
       if (errBoothsServer) {
         console.error('[denah] Gagal memuat ulang booths server:', errBoothsServer);
+        setPesan(
+          buatGalat('Perubahan rekan tim gagal dimuat', errBoothsServer)
+        );
       }
 
       setBoothsTerbaruServer(boothsServer || []);
@@ -641,7 +692,8 @@ export default function DenahPage({
         serverVersion: versiServer,
         localVersion: versiLokal,
       });
-    } catch (_) {
+    } catch (err) {
+      setPesan(buatGalat('Versi denah gagal diperiksa', err));
       setKonflikInfo((prev) =>
         prev || {
           editorName: 'Rekan tim',
@@ -681,10 +733,18 @@ export default function DenahPage({
 
   async function handleMuatVersiTerbaru() {
     setSedangMuatUlang(true);
+    setPesan(null);
+    setAcaraSebelumMuat(acaraAwal);
     try {
-      await router.replace(router.asPath);
-      setKonflikInfo(null);
-      setModalPerubahan(false);
+      // Dihitung ulang di server, karena Panitia Denah tidak bisa membaca
+      // pengajuan langsung dari browser.
+      const berhasil = await router.replace(router.asPath, undefined, {
+        scroll: false,
+      });
+      if (!berhasil) throw new Error('Halaman gagal dimuat ulang.');
+    } catch (err) {
+      setAcaraSebelumMuat(null);
+      setPesan(buatGalat('Versi terbaru gagal dimuat', err));
     } finally {
       setSedangMuatUlang(false);
     }
@@ -772,7 +832,7 @@ export default function DenahPage({
   }
 
   async function handleUploadDenah(e) {
-    if (!isKetua) return;
+    if (!isKetua || lahanTerkunci) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -783,10 +843,7 @@ export default function DenahPage({
       await prosesUploadKeSupabase(file);
       setPesan({ jenis: 'sukses', teks: 'Gambar denah berhasil diunggah.' });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal mengunggah gambar denah.',
-      });
+      setPesan(buatGalat('Gambar denah gagal diunggah', err));
     } finally {
       setSedangUpload(false);
     }
@@ -796,7 +853,7 @@ export default function DenahPage({
     if (!isKetua || !file) return;
     const errorFile = cekFile(BUCKET.DENAH, file);
     if (errorFile) {
-      setPesan({ jenis: 'error', teks: errorFile });
+      setPesan(buatGalat('Gambar tidak bisa dipakai', errorFile));
       return;
     }
     setPesan(null);
@@ -814,10 +871,7 @@ export default function DenahPage({
       setFileK10(null);
       setPratinjauK10(null);
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menyimpan pengaturan awal denah.',
-      });
+      setPesan(buatGalat('Pengaturan awal denah gagal disimpan', err));
     } finally {
       setSedangUpload(false);
     }
@@ -825,7 +879,7 @@ export default function DenahPage({
 
   async function handleSimpanUkuranLahan(e) {
     e.preventDefault();
-    if (!isKetua) return;
+    if (!isKetua || lahanTerkunci) return;
     const w = Math.max(1, Number(lebarMeter) || 40);
     const l = Math.max(1, Number(panjangMeter) || 25);
     setLebarMeter(w);
@@ -844,10 +898,7 @@ export default function DenahPage({
       if (acaraUpdated) setAcara(acaraUpdated);
     } catch (err) {
       console.error('[denah] Gagal menyimpan ukuran lahan:', err);
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menyimpan ukuran lahan ke server.',
-      });
+      setPesan(buatGalat('Ukuran lahan gagal disimpan', err));
     }
   }
 
@@ -860,10 +911,12 @@ export default function DenahPage({
     const rect = kanvasRef.current.getBoundingClientRect();
     const startX = e.clientX;
     const startY = e.clientY;
+    const idPointer = e.pointerId;
     const awal = { ...booth };
     let terakhir = { ...booth };
 
     function onPointerMove(ev) {
+      if (ev.pointerId !== idPointer) return;
       const dxPct = ((ev.clientX - startX) / rect.width) * 100;
       const dyPct = ((ev.clientY - startY) / rect.height) * 100;
 
@@ -891,9 +944,22 @@ export default function DenahPage({
       });
     }
 
-    function onPointerUp() {
+    function lepasPendengar() {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+    }
+
+    // Sentuhan diambil alih browser atau sistem: kembalikan ke posisi awal.
+    function onPointerCancel(ev) {
+      if (ev.pointerId !== idPointer) return;
+      lepasPendengar();
+      dispatch({ type: 'BATAL_GESER' });
+    }
+
+    function onPointerUp(ev) {
+      if (ev.pointerId !== idPointer) return;
+      lepasPendengar();
 
       if (
         terakhir.x_pct !== awal.x_pct ||
@@ -909,27 +975,34 @@ export default function DenahPage({
           w_pct: terakhir.w_pct,
           h_pct: terakhir.h_pct,
         });
+      } else {
+        dispatch({ type: 'BATAL_GESER' });
       }
     }
 
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
   }
 
   async function handleSimpanDraf() {
     if (validasi.adaError || totalMasalah > 0) {
-      setPesan({
-        jenis: 'error',
-        teks: 'Perbaiki booth yang bertumpuk, keluar batas, atau berkode kembar sebelum menyimpan.',
-      });
+      setPesan(
+        buatGalat(
+          'Denah belum bisa disimpan',
+          'Perbaiki booth yang bertumpuk, keluar batas, atau berkode kembar sebelum menyimpan.'
+        )
+      );
       return;
     }
 
     if (konflikInfo) {
-      setPesan({
-        jenis: 'error',
-        teks: `Muat versi terbaru (versi ${konflikInfo.serverVersion}) terlebih dahulu agar perubahan ${konflikInfo.editorName} tidak tertimpa.`,
-      });
+      setPesan(
+        buatGalat(
+          'Denah belum bisa disimpan',
+          `Muat versi terbaru (versi ${konflikInfo.serverVersion}) terlebih dahulu agar perubahan ${konflikInfo.editorName} tidak tertimpa.`
+        )
+      );
       return;
     }
 
@@ -938,8 +1011,9 @@ export default function DenahPage({
 
     try {
       const supabase = createClient();
-      const payloadBooths = state.present.map((b) => ({
-        id: String(b.id).startsWith('tmp-') ? null : b.id,
+      const boothsDikirim = state.present;
+      const payloadBooths = boothsDikirim.map((b) => ({
+        id: idSementara(b.id) ? null : b.id,
         code: b.code.trim(),
         x_pct: b.x_pct,
         y_pct: b.y_pct,
@@ -956,10 +1030,9 @@ export default function DenahPage({
       });
 
       if (error) {
-        if (
-          error.message?.toLowerCase().includes('version') ||
-          error.message?.toLowerCase().includes('conflict')
-        ) {
+        // Kode 23505 juga dipakai untuk kode booth duplikat, jadi yang dikenali
+        // adalah kalimat dari save_map.
+        if (error.message?.toLowerCase().includes('telah diperbarui')) {
           await periksaVersiTerbaruServer();
           return;
         }
@@ -972,13 +1045,14 @@ export default function DenahPage({
           : data?.map_version ?? (acara.map_version ?? 1) + 1;
 
       setAcara((prev) => ({ ...prev, map_version: versiBaru }));
-      dispatch({ type: 'TANDAI_TERSIMPAN' });
+      dispatch({
+        type: 'TANDAI_TERSIMPAN',
+        dikirim: boothsDikirim,
+        booths: data?.booths,
+      });
       setPesan({ jenis: 'sukses', teks: 'Perubahan denah berhasil disimpan.' });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menyimpan draf denah.',
-      });
+      setPesan(buatGalat('Denah gagal disimpan', err));
     } finally {
       setSedangSimpan(false);
     }
@@ -1009,10 +1083,7 @@ export default function DenahPage({
         teks: 'Denah & acara berhasil diterbitkan ke halaman publik.',
       });
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal menerbitkan acara.',
-      });
+      setPesan(buatGalat('Denah gagal diterbitkan', err));
     } finally {
       setSedangTerbit(false);
     }
@@ -1057,10 +1128,7 @@ export default function DenahPage({
       setBoothTargetReset(null);
       setAlasanReset('');
     } catch (err) {
-      setPesan({
-        jenis: 'error',
-        teks: err.message || 'Gagal me-reset tampilan booth.',
-      });
+      setPesan(buatGalat('Tampilan booth gagal di-reset', err));
     } finally {
       setSedangResetTampilan(false);
     }
@@ -1129,18 +1197,11 @@ export default function DenahPage({
           background:
             'radial-gradient(25% 20% at 0% 105%, rgba(201, 169, 122, 0.05) 0%, rgba(201, 169, 122, 0.025) 40%, rgba(201, 169, 122, 0.006) 75%, rgba(201, 169, 122, 0) 100%), radial-gradient(30% 25% at 100% -5%, rgba(229, 213, 188, 0.07) 0%, rgba(229, 213, 188, 0.035) 40%, rgba(229, 213, 188, 0.0084) 75%, rgba(229, 213, 188, 0) 100%), #131312',
         }}
-        className="min-h-screen text-[#F3EFEA] p-6 md:p-8"
+        className="min-h-screen text-[#F3EFEA] p-6 md:px-8 md:pb-8 md:pt-7"
       >
         <div className="max-w-[1320px] mx-auto space-y-5">
           {!urlGambar ? (
             <div className="space-y-6">
-              <Link
-                href="/ketua"
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-              >
-                <span>←</span>
-                <span>Kembali ke Daftar Acara &amp; Draf</span>
-              </Link>
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
                   <span>
@@ -1148,23 +1209,20 @@ export default function DenahPage({
                   </span>
                   <span className="w-7 h-[1px] bg-[#463F35]" />
                 </div>
-                <h1 className="text-3xl md:text-[34px] font-extrabold tracking-tight text-[#F7F4EF]">
+                <h1 className="text-[32px] font-extrabold tracking-tight text-[#F7F4EF] leading-none">
                   Siapkan denah
                 </h1>
-                <p className="text-xs text-[#8C857B]">
+                <p className="text-xs text-[#8C857B] pt-1">
                   {isKetua
                     ? 'Dua langkah sebelum kamu bisa menggambar booth: unggah foto lahan, lalu isi ukuran aslinya.'
                     : 'Denah lahan belum disiapkan oleh Ketua Acara. Kamu bisa mulai menyusun booth segera setelah foto lahan diunggah.'}
                 </p>
               </div>
 
-              {pesan && (
+              {pesan?.jenis === 'sukses' && (
                 <div
-                  className={`p-3.5 rounded-2xl text-xs border ${
-                    pesan.jenis === 'error'
-                      ? 'bg-[#2A1717] border-[#612828] text-[#F5B7B7]'
-                      : 'bg-[#16261E] border-[#264D39] text-[#A8E6C3]'
-                  }`}
+                  role="status"
+                  className="p-3.5 rounded-2xl text-xs border bg-[#16261E] border-[#264D39] text-[#A8E6C3]"
                 >
                   {pesan.teks}
                 </div>
@@ -1389,6 +1447,67 @@ export default function DenahPage({
             </div>
           ) : (
             <>
+              {/* Judul halaman selalu paling atas, sejajar dengan halaman Ketua lain */}
+              {tabAktif === 'denah' ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
+                    <span>
+                      {isKetua ? 'KETUA ACARA' : 'PANITIA DENAH'} ·{' '}
+                      {acara.name}
+                    </span>
+                    <span className="w-7 h-[1px] bg-[#463F35]" />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h1 className="text-[32px] font-extrabold tracking-tight text-[#F7F4EF] leading-none">
+                        Editor denah
+                      </h1>
+                      <span className="px-3.5 py-1 rounded-full text-xs font-medium bg-[#22201E] border border-[#322F2C] text-[#B8B1A6]">
+                        {acara.status === 'published'
+                          ? 'Terbit · publik'
+                          : pernahTerbit
+                          ? `Draf · pernah terbit · ${totalPengajuanTersimpan} pengajuan tersimpan`
+                          : 'Draf · belum terbit'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3.5 px-3.5 py-2 rounded-xl bg-[#181715] border border-[#2A2825] text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 text-[#D6D0C7]">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#193027] border border-[#2C4F41]" />
+                        <span>Tersedia ({jumlahTersedia})</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-[#A8BDF0]">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#1F273B] border border-[#324061]" />
+                        <span>Diajukan ({jumlahDiajukan})</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-[#E5D5BC]">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#4A3823] border border-[#C9A97A]" />
+                        <span>Terisi tenant ({jumlahTerisi})</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
+                    <span>
+                      {isKetua ? 'KETUA ACARA' : 'PANITIA DENAH'} ·{' '}
+                      {acara.name}
+                    </span>
+                    <span className="w-7 h-[1px] bg-[#463F35]" />
+                  </div>
+                  <h1 className="text-[32px] font-extrabold tracking-tight text-[#F7F4EF] leading-none">
+                    Moderasi tampilan booth
+                  </h1>
+                  <p className="text-xs text-[#8C857B] pt-1">
+                    {isKetua
+                      ? 'Tenant bisa mengubah template, warna, logo, dan papan nama sampai H-1. Kalau ada yang tidak pantas, reset ke tampilan bawaan dan beri alasan.'
+                      : 'Pantau kustomisasi tampilan setiap booth tenant secara 3D. Jika ada konten yang tidak pantas, hubungi Ketua Acara untuk melakukan reset tampilan.'}
+                  </p>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#262421] pb-4">
                 <div className="inline-flex items-center gap-1.5 p-1 rounded-2xl bg-[#181715] border border-[#2A2825]">
                   <button
@@ -1480,13 +1599,10 @@ export default function DenahPage({
                 </div>
               )}
 
-              {pesan && (
+              {pesan?.jenis === 'sukses' && (
                 <div
-                  className={`p-3.5 rounded-2xl text-xs border ${
-                    pesan.jenis === 'error'
-                      ? 'bg-[#2A1717] border-[#612828] text-[#F5B7B7]'
-                      : 'bg-[#16261E] border-[#264D39] text-[#A8E6C3]'
-                  }`}
+                  role="status"
+                  className="p-3.5 rounded-2xl text-xs border bg-[#16261E] border-[#264D39] text-[#A8E6C3]"
                 >
                   {pesan.teks}
                 </div>
@@ -1494,52 +1610,22 @@ export default function DenahPage({
 
               {tabAktif === 'denah' ? (
                 <>
-                  <Link
-                    href="/ketua"
-                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B1A18] hover:bg-[#262522] border border-[#2C2A27] hover:border-[#3E3B36] text-[13px] font-medium text-[#EFE5D1] transition"
-                  >
-                    <span>←</span>
-                    <span>Kembali ke Daftar Acara &amp; Draf</span>
-                  </Link>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
-                      <span>
-                        {isKetua ? 'KETUA ACARA' : 'PANITIA DENAH'} ·{' '}
-                        {acara.name}
-                      </span>
-                      <span className="w-7 h-[1px] bg-[#463F35]" />
+                  {galatStatusBooth && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl bg-[#271819] border border-[#472527] px-5 py-4 space-y-0.5"
+                    >
+                      <p className="text-sm font-bold text-[#F5C2C2]">
+                        Status pengajuan booth gagal dimuat
+                      </p>
+                      <p className="text-xs text-[#C79B9B] leading-relaxed">
+                        Booth yang sudah punya pengajuan bisa tampak kosong di
+                        sini, dan perubahannya akan ditolak saat disimpan. Muat
+                        ulang halaman. Jika tetap muncul, hubungi admin
+                        CampusBooth.
+                      </p>
                     </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <h1 className="text-[28px] font-extrabold tracking-tight text-[#F7F4EF]">
-                          Editor denah
-                        </h1>
-                        <span className="px-3.5 py-1 rounded-full text-xs font-medium bg-[#22201E] border border-[#322F2C] text-[#B8B1A6]">
-                          {acara.status === 'published'
-                            ? 'Terbit · publik'
-                            : pernahTerbit
-                            ? `Draf · pernah terbit · ${totalPengajuanTersimpan} pengajuan tersimpan`
-                            : 'Draf · belum terbit'}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3.5 px-3.5 py-2 rounded-xl bg-[#181715] border border-[#2A2825] text-[11px]">
-                        <span className="inline-flex items-center gap-1.5 text-[#D6D0C7]">
-                          <span className="w-2.5 h-2.5 rounded-sm bg-[#193027] border border-[#2C4F41]" />
-                          <span>Tersedia ({jumlahTersedia})</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 text-[#A8BDF0]">
-                          <span className="w-2.5 h-2.5 rounded-sm bg-[#1F273B] border border-[#324061]" />
-                          <span>Diajukan ({jumlahDiajukan})</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 text-[#E5D5BC]">
-                          <span className="w-2.5 h-2.5 rounded-sm bg-[#4A3823] border border-[#C9A97A]" />
-                          <span>Terisi tenant ({jumlahTerisi})</span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                  )}
 
                   {konflikInfo && (
                     <div className="rounded-2xl bg-[#25171F] border border-[#5B3147] px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1714,7 +1800,14 @@ export default function DenahPage({
                       </button>
 
                       {isKetua && (
-                        <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] cursor-pointer transition">
+                        <label
+                          title={lahanTerkunci ? alasanLahanTerkunci : undefined}
+                          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium transition ${
+                            lahanTerkunci
+                              ? 'opacity-50 cursor-not-allowed'
+                              : 'cursor-pointer hover:border-[#4A4640]'
+                          }`}
+                        >
                           <svg
                             className="w-4 h-4 shrink-0"
                             viewBox="0 0 18 18"
@@ -1751,7 +1844,7 @@ export default function DenahPage({
                             type="file"
                             accept="image/png,image/jpeg"
                             onChange={handleUploadDenah}
-                            disabled={sedangUpload}
+                            disabled={sedangUpload || lahanTerkunci}
                             className="hidden"
                           />
                         </label>
@@ -1759,12 +1852,14 @@ export default function DenahPage({
 
                       <button
                         type="button"
-                        disabled={!isKetua}
-                        onClick={() => isKetua && setModalLahan(true)}
+                        disabled={!isKetua || lahanTerkunci}
+                        onClick={() => setModalLahan(true)}
                         title={
-                          isKetua
-                            ? 'Ubah ukuran lahan asli'
-                            : 'Ukuran lahan diatur oleh Ketua Acara'
+                          !isKetua
+                            ? 'Ukuran lahan diatur oleh Ketua Acara'
+                            : lahanTerkunci
+                              ? alasanLahanTerkunci
+                              : 'Ubah ukuran lahan asli'
                         }
                         className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] disabled:opacity-65 disabled:cursor-default transition"
                       >
@@ -1922,7 +2017,7 @@ export default function DenahPage({
                                   height: `${b.h_pct}%`,
                                 }}
                                 className={`absolute rounded-lg flex flex-col items-center justify-center text-center transition-colors px-1 ${
-                                  b.locked ? 'cursor-pointer' : 'cursor-move'
+                                  b.locked ? 'cursor-pointer' : 'cursor-move touch-none'
                                 } ${gayaWarnaBooth}`}
                               >
                                 {terpilih && bertumpuk && (
@@ -1964,7 +2059,7 @@ export default function DenahPage({
                                       mulaiInteraksiKanvas(e, b, 'resize')
                                     }
                                     title="Tarik untuk mengubah ukuran"
-                                    className="absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-[#E5D5BC] border border-[#171715] cursor-nwse-resize"
+                                    className="absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-[#E5D5BC] border border-[#171715] cursor-nwse-resize touch-none"
                                   />
                                 )}
                               </div>
@@ -2343,25 +2438,7 @@ export default function DenahPage({
                   </div>
                 </>
               ) : (
-                <div className="space-y-6 pt-1">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#C9A97A]">
-                      <span>
-                        {isKetua ? 'KETUA ACARA' : 'PANITIA DENAH'} ·{' '}
-                        {acara.name}
-                      </span>
-                      <span className="w-7 h-[1px] bg-[#463F35]" />
-                    </div>
-                    <h1 className="text-3xl md:text-[34px] font-extrabold tracking-tight text-[#F7F4EF]">
-                      Moderasi tampilan booth
-                    </h1>
-                    <p className="text-xs text-[#8C857B]">
-                      {isKetua
-                        ? 'Tenant bisa mengubah template, warna, logo, dan papan nama sampai H-1. Kalau ada yang tidak pantas, reset ke tampilan bawaan dan beri alasan.'
-                        : 'Pantau kustomisasi tampilan setiap booth tenant secara 3D. Jika ada konten yang tidak pantas, hubungi Ketua Acara untuk melakukan reset tampilan.'}
-                    </p>
-                  </div>
-
+                <div className="space-y-6">
                   {daftarModerasi.length === 0 ? (
                     <div className="rounded-2xl bg-[#181715] border border-[#2A2825] p-10 text-center space-y-2">
                       <p className="text-sm font-bold text-[#E8E3DA]">
@@ -2392,7 +2469,11 @@ export default function DenahPage({
                               <div className="space-y-3.5">
                                 <PratinjauBoothIsometrik
                                   template={item.template}
-                                  warna={item.color}
+                                  warna={warnaBooth(
+                                    item.has_customization === false
+                                      ? null
+                                      : item.color
+                                  )}
                                   logoUrl={item.logo_url}
                                   kodeBooth={item.booth_code}
                                 />
@@ -2736,6 +2817,7 @@ export default function DenahPage({
           </div>
         )}
       </div>
+      <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </KetuaLayout>
   );
 }
