@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 
 const LABEL_STATUS = {
@@ -57,8 +58,8 @@ export async function getServerSideProps(context) {
   ]);
 
   if (errProfil) console.error('[superadmin/acara] Gagal memuat profil:', errProfil);
-  if (errEvents) console.error('[superadmin/acara] Gagal memuat events:', errEvents);
-  if (errKetua) console.error('[superadmin/acara] Gagal memuat ketuaMembers:', errKetua);
+  dataWajib({ error: errEvents }, 'daftar acara');
+  dataWajib({ error: errKetua }, 'daftar Ketua');
 
   const ketuaMap = {};
   (ketuaMembers || []).forEach((m) => {

@@ -4,6 +4,7 @@ import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
 import DialogKonfirmasi from '@/components/ketua/DialogKonfirmasi';
 import PopupGalat from '@/components/ketua/PopupGalat';
 import { buatGalat } from '@/components/ketua/pesanGalat';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -43,9 +44,9 @@ export async function getServerSideProps(context) {
   ]);
 
   if (errProfil) console.error('[superadmin/akun] Gagal memuat profil:', errProfil);
-  if (errAccounts) console.error('[superadmin/akun] Gagal memuat admin_list_accounts:', errAccounts);
-  if (errReports) console.error('[superadmin/akun] Gagal memuat laporan:', errReports);
-  if (errEvents) console.error('[superadmin/akun] Gagal memuat events:', errEvents);
+  dataWajib({ error: errAccounts }, 'daftar akun');
+  dataWajib({ error: errReports }, 'laporan');
+  dataWajib({ error: errEvents }, 'acara');
 
   const accountsById = {};
   (accounts || []).forEach((a) => {
@@ -65,9 +66,7 @@ export async function getServerSideProps(context) {
       .from('profiles')
       .select('id, full_name')
       .in('id', userIds);
-    if (errProfiles) {
-      console.error('[superadmin/akun] Gagal memuat profiles:', errProfiles);
-    }
+    dataWajib({ error: errProfiles }, 'nama akun');
     (profileList || []).forEach((p) => {
       profilesById[p.id] = p;
     });
