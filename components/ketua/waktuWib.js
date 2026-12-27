@@ -19,5 +19,28 @@ export function keInputWib(nilai) {
 }
 
 export function dariInputWib(nilai) {
+  if (!nilai) return null;
   return new Date(`${nilai.slice(0, 16)}:00+07:00`).toISOString();
+}
+
+// H-1 pukul 23.59 WIB dari tanggal mulai "YYYY-MM-DD", dalam bentuk ISO.
+export function akhirHMinSatu(tanggalMulai) {
+  const mulai = new Date(`${tanggalMulai}T00:00:00+07:00`).getTime();
+  return new Date(mulai - 60 * 1000).toISOString();
+}
+
+// Memeriksa jadwal sebelum dikirim. Mengembalikan alasan (string) atau null kalau
+// aman. Tanggal berupa "YYYY-MM-DD", periode pendaftaran berupa ISO.
+export function cekJadwalAcara({ mulai, selesai, buka, tutup }) {
+  if (!mulai || !selesai) return 'Tanggal mulai dan tanggal selesai wajib diisi.';
+  if (selesai < mulai) return 'Tanggal selesai tidak boleh sebelum tanggal mulai.';
+  if (!buka || !tutup) return 'Waktu buka dan tutup pendaftaran wajib diisi.';
+  if (new Date(tutup) <= new Date(buka)) {
+    return 'Waktu tutup pendaftaran harus setelah waktu buka pendaftaran.';
+  }
+  // Boleh tetap buka saat acara berjalan, supaya booth kosong masih bisa diisi.
+  if (new Date(tutup) > new Date(`${selesai}T23:59:59+07:00`)) {
+    return 'Pendaftaran harus ditutup paling lambat di hari terakhir acara.';
+  }
+  return null;
 }

@@ -6,34 +6,13 @@ import { createClient } from '@/lib/supabase/component';
 import { Ikon, Logo } from '../../../components/ketua/Icon';
 import PopupGalat from '../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../components/ketua/pesanGalat';
-
-function formatRentangTanggal(startStr, endStr) {
-  if (!startStr) return 'Tanggal belum diatur';
-  const parseDate = (val) =>
-    typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)
-      ? new Date(`${val}T00:00:00`)
-      : new Date(val);
-
-  const s = parseDate(startStr);
-  const e = endStr ? parseDate(endStr) : s;
-  if (Number.isNaN(s.getTime())) return 'Tanggal belum diatur';
-
-  const bulanS = s.toLocaleDateString('id-ID', { month: 'short' });
-  const bulanE = e.toLocaleDateString('id-ID', { month: 'short' });
-  const tahunE = e.getFullYear();
-
-  if (
-    s.getDate() === e.getDate() &&
-    s.getMonth() === e.getMonth() &&
-    s.getFullYear() === e.getFullYear()
-  ) {
-    return `${s.getDate()} ${bulanS} ${tahunE}`;
-  }
-  if (bulanS === bulanE && s.getFullYear() === e.getFullYear()) {
-    return `${s.getDate()}–${e.getDate()} ${bulanE} ${tahunE}`;
-  }
-  return `${s.getDate()} ${bulanS} – ${e.getDate()} ${bulanE} ${tahunE}`;
-}
+import BingkaiDialog from '../../../components/ketua/BingkaiDialog';
+import { formatRentangTanggal } from '../../../components/ketua/format';
+import {
+  akhirHMinSatu,
+  cekJadwalAcara,
+  dariInputWib,
+} from '../../../components/ketua/waktuWib';
 
 function badgeStatusAcara(status) {
   switch (status) {
@@ -106,6 +85,7 @@ export async function getServerSideProps(context) {
   const [
     { data: profil, error: errProfil },
     { data: anggotaAcara, error: errAnggota },
+    { data: akun, error: errAkun },
   ] = await Promise.all([
     supabase
       .from('profiles')
@@ -117,6 +97,7 @@ export async function getServerSideProps(context) {
       .select('event_id, role, can_edit_map, can_verify_payment, created_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false }),
+    supabase.auth.getUser(),
   ]);
 
   if (errProfil) {
@@ -124,6 +105,10 @@ export async function getServerSideProps(context) {
   }
   if (errAnggota) {
     console.error('[ketua/acara] Gagal memuat event_members:', errAnggota);
+  }
+
+  if (errAkun) {
+    console.error('[ketua/acara] Gagal memuat akun:', errAkun);
   }
 
   const eventIds = [
@@ -164,8 +149,10 @@ export async function getServerSideProps(context) {
     .filter(Boolean);
 
   // Tentukan apakah akun ini punya wewenang Ketua untuk membuat acara baru
-  // Sesuai private.can_chair() di SQL: hanya akun dengan app_metadata.can_chair = true
-  const bisaBuatAcara = Boolean(claims?.app_metadata?.can_chair);
+  // Sesuai private.can_chair() di SQL. Dibaca dari server Auth, bukan dari token, karena
+  // isi token baru berubah saat diperbarui (bisa sampai 1 jam setelah ditunjuk/dicabut).
+  const infoAkun = akun?.user?.app_metadata ?? claims?.app_metadata;
+  const bisaBuatAcara = infoAkun?.can_chair === true;
 
   return {
     props: {
@@ -249,21 +236,29 @@ export default function PortalSemuaAcaraPage({
       return;
     }
 
+    // Periode yang belum diisi memakai nilai awal: dibuka sekarang, ditutup H-1.
+    const endDate = form.end_date || form.start_date;
+    const regOpens =
+      dariInputWib(form.registration_opens_at) || new Date().toISOString();
+    const regCloses =
+      dariInputWib(form.registration_closes_at) ||
+      akhirHMinSatu(form.start_date);
+    const alasanJadwal = cekJadwalAcara({
+      mulai: form.start_date,
+      selesai: endDate,
+      buka: regOpens,
+      tutup: regCloses,
+    });
+    if (alasanJadwal) {
+      setPesan(buatGalat('Draf belum bisa disimpan', alasanJadwal));
+      setLangkahWizard(endDate < form.start_date ? 1 : 2);
+      return;
+    }
+
     setSedangMenyimpan(true);
     try {
       const supabase = createClient();
       const slugBaru = buatSlug(form.name);
-      const endDate = form.end_date || form.start_date;
-      const regOpens = form.registration_opens_at
-        ? new Date(form.registration_opens_at).toISOString()
-        : new Date().toISOString();
-      const regCloses = form.registration_closes_at
-        ? new Date(form.registration_closes_at).toISOString()
-        : new Date(`${endDate}T23:59:59`).toISOString();
-
-      if (new Date(regCloses) <= new Date(regOpens)) {
-        throw new Error('Waktu tutup pendaftaran harus setelah waktu buka pendaftaran.');
-      }
 
       const { data: acaraBaru, error: errAcara } = await supabase.rpc(
         'create_event',
@@ -521,7 +516,11 @@ export default function PortalSemuaAcaraPage({
                         {acara.name}
                       </h2>
                       <p className="text-xs text-[#8C857B] mt-1">
-                        {formatRentangTanggal(acara.start_date, acara.end_date)}
+                        {formatRentangTanggal(
+                          acara.start_date,
+                          acara.end_date,
+                          'Tanggal belum diatur'
+                        )}
                         {acara.location ? ` · ${acara.location}` : ''}
                       </p>
                     </div>
@@ -556,19 +555,28 @@ export default function PortalSemuaAcaraPage({
 
       {/* Modal Wizard Buat Acara Baru (Hanya untuk Ketua) */}
       {bisaBuatAcara && bukaModalBuat && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <BingkaiDialog
+          idJudul="judul-buat-acara"
+          onTutup={() => setBukaModalBuat(false)}
+          terkunci={sedangMenyimpan}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="w-full max-w-xl rounded-2xl bg-[#181715] border border-[#2E2C28] p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-widest text-[#C9A97A]">
                   Langkah {langkahWizard} dari 3
                 </p>
-                <h2 className="text-lg font-extrabold text-[#F7F4EF]">
+                <h2
+                  id="judul-buat-acara"
+                  className="text-lg font-extrabold text-[#F7F4EF]"
+                >
                   Buat draf acara baru
                 </h2>
               </div>
               <button
                 type="button"
+                disabled={sedangMenyimpan}
                 onClick={() => setBukaModalBuat(false)}
                 className="text-xs text-[#8C857B] hover:text-white px-2 py-1"
               >
@@ -580,10 +588,11 @@ export default function PortalSemuaAcaraPage({
             {langkahWizard === 1 && (
               <div className="space-y-4 text-xs">
                 <div className="space-y-1.5">
-                  <label className="font-semibold text-[#D6D0C7]">
+                  <label htmlFor="acara-nama-acara" className="font-semibold text-[#D6D0C7]">
                     Nama acara *
                   </label>
                   <input
+                    id="acara-nama-acara"
                     type="text"
                     value={form.name}
                     onChange={(e) => ubahField('name', e.target.value)}
@@ -593,10 +602,11 @@ export default function PortalSemuaAcaraPage({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="font-semibold text-[#D6D0C7]">
+                  <label htmlFor="acara-lokasi-venue-acara" className="font-semibold text-[#D6D0C7]">
                     Lokasi / venue acara
                   </label>
                   <input
+                    id="acara-lokasi-venue-acara"
                     type="text"
                     value={form.venue_name}
                     onChange={(e) => ubahField('venue_name', e.target.value)}
@@ -607,10 +617,11 @@ export default function PortalSemuaAcaraPage({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-tanggal-mulai" className="font-semibold text-[#D6D0C7]">
                       Tanggal mulai *
                     </label>
                     <input
+                      id="acara-tanggal-mulai"
                       type="date"
                       value={form.start_date}
                       onChange={(e) => ubahField('start_date', e.target.value)}
@@ -618,10 +629,11 @@ export default function PortalSemuaAcaraPage({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-tanggal-selesai" className="font-semibold text-[#D6D0C7]">
                       Tanggal selesai
                     </label>
                     <input
+                      id="acara-tanggal-selesai"
                       type="date"
                       value={form.end_date}
                       onChange={(e) => ubahField('end_date', e.target.value)}
@@ -631,10 +643,11 @@ export default function PortalSemuaAcaraPage({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="font-semibold text-[#D6D0C7]">
+                  <label htmlFor="acara-deskripsi-singkat" className="font-semibold text-[#D6D0C7]">
                     Deskripsi singkat
                   </label>
                   <textarea
+                    id="acara-deskripsi-singkat"
                     rows={3}
                     value={form.description}
                     onChange={(e) => ubahField('description', e.target.value)}
@@ -668,10 +681,11 @@ export default function PortalSemuaAcaraPage({
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
-                      Pendaftaran dibuka *
+                    <label htmlFor="acara-pendaftaran-dibuka" className="font-semibold text-[#D6D0C7]">
+                      Pendaftaran dibuka (WIB)
                     </label>
                     <input
+                      id="acara-pendaftaran-dibuka"
                       type="datetime-local"
                       value={form.registration_opens_at}
                       onChange={(e) =>
@@ -681,10 +695,11 @@ export default function PortalSemuaAcaraPage({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
-                      Pendaftaran ditutup *
+                    <label htmlFor="acara-pendaftaran-ditutup" className="font-semibold text-[#D6D0C7]">
+                      Pendaftaran ditutup (WIB)
                     </label>
                     <input
+                      id="acara-pendaftaran-ditutup"
                       type="datetime-local"
                       value={form.registration_closes_at}
                       onChange={(e) =>
@@ -695,11 +710,18 @@ export default function PortalSemuaAcaraPage({
                   </div>
                 </div>
 
+                <p className="text-[11px] text-[#9D968C]">
+                  Kalau dikosongkan, pendaftaran dibuka sekarang dan ditutup H-1
+                  pukul 23.59 WIB. Boleh diisi sampai hari terakhir acara kalau
+                  booth kosong masih mau ditawarkan di hari H.
+                </p>
+
                 <div className="space-y-1.5">
-                  <label className="font-semibold text-[#D6D0C7]">
+                  <label htmlFor="acara-nama-bank-penerima" className="font-semibold text-[#D6D0C7]">
                     Nama bank penerima
                   </label>
                   <input
+                    id="acara-nama-bank-penerima"
                     type="text"
                     value={form.payment_bank}
                     onChange={(e) => ubahField('payment_bank', e.target.value)}
@@ -710,10 +732,11 @@ export default function PortalSemuaAcaraPage({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-nomor-rekening" className="font-semibold text-[#D6D0C7]">
                       Nomor rekening
                     </label>
                     <input
+                      id="acara-nomor-rekening"
                       type="text"
                       value={form.payment_account_no}
                       onChange={(e) =>
@@ -724,10 +747,11 @@ export default function PortalSemuaAcaraPage({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-atas-nama-rekening" className="font-semibold text-[#D6D0C7]">
                       Atas nama rekening
                     </label>
                     <input
+                      id="acara-atas-nama-rekening"
                       type="text"
                       value={form.payment_account_name}
                       onChange={(e) =>
@@ -739,7 +763,7 @@ export default function PortalSemuaAcaraPage({
                   </div>
                 </div>
 
-                <p className="text-[11px] text-[#7D766D]">
+                <p className="text-[11px] text-[#9D968C]">
                   Acara tersimpan sebagai Draf. Denah dan pengajuan dibuka
                   setelah kamu menerbitkannya.
                 </p>
@@ -769,10 +793,11 @@ export default function PortalSemuaAcaraPage({
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-nama-narahubung" className="font-semibold text-[#D6D0C7]">
                       Nama narahubung
                     </label>
                     <input
+                      id="acara-nama-narahubung"
                       type="text"
                       value={form.contact_name}
                       onChange={(e) =>
@@ -783,10 +808,11 @@ export default function PortalSemuaAcaraPage({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-whatsapp-narahubung" className="font-semibold text-[#D6D0C7]">
                       WhatsApp narahubung
                     </label>
                     <input
+                      id="acara-whatsapp-narahubung"
                       type="text"
                       value={form.contact_whatsapp}
                       onChange={(e) =>
@@ -800,10 +826,11 @@ export default function PortalSemuaAcaraPage({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-email-narahubung" className="font-semibold text-[#D6D0C7]">
                       Email narahubung
                     </label>
                     <input
+                      id="acara-email-narahubung"
                       type="email"
                       value={form.contact_email}
                       onChange={(e) =>
@@ -814,10 +841,11 @@ export default function PortalSemuaAcaraPage({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-[#D6D0C7]">
+                    <label htmlFor="acara-jam-layanan-panitia" className="font-semibold text-[#D6D0C7]">
                       Jam layanan panitia
                     </label>
                     <input
+                      id="acara-jam-layanan-panitia"
                       type="text"
                       value={form.service_hours}
                       onChange={(e) =>
@@ -830,10 +858,11 @@ export default function PortalSemuaAcaraPage({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="font-semibold text-[#D6D0C7]">
+                  <label htmlFor="acara-instruksi-pembayaran-ketentuan-tenant" className="font-semibold text-[#D6D0C7]">
                     Instruksi pembayaran &amp; ketentuan tenant
                   </label>
                   <textarea
+                    id="acara-instruksi-pembayaran-ketentuan-tenant"
                     rows={3}
                     value={form.payment_instructions}
                     onChange={(e) =>
@@ -867,7 +896,7 @@ export default function PortalSemuaAcaraPage({
               </div>
             )}
           </div>
-        </div>
+        </BingkaiDialog>
       )}
 
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
