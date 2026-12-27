@@ -175,7 +175,7 @@ export function denahReducer(state, action) {
         w_pct: bulatkan2Desimal(batasiAngka(action.w_pct ?? 10, 2, 100)),
         h_pct: bulatkan2Desimal(batasiAngka(action.h_pct ?? 10, 2, 100)),
         price: Number(action.price) || 250000,
-        facilities: action.facilities || ['Listrik 450W', '1 Meja & 2 Kursi'],
+        facilities: action.facilities || ['listrik', 'meja', '2 kursi'],
         status: 'available',
         pending_count: 0,
         pending_apps: [],
