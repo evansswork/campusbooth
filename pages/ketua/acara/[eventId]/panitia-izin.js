@@ -2,6 +2,7 @@ import { useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -375,11 +376,12 @@ export default function PanitiaIzinPage({
               </h2>
 
               <form onSubmit={handleTambahPanitia} className="space-y-2">
-                <label className="block text-xs font-semibold text-[#D6D0C7]">
+                <label htmlFor="panitia-izin-email-akun" className="block text-xs font-semibold text-[#D6D0C7]">
                   Email akun
                 </label>
                 <div className="flex flex-col lg:flex-row lg:items-center gap-4">
                   <input
+                    id="panitia-izin-email-akun"
                     type="email"
                     required
                     value={emailBaru}
@@ -476,7 +478,7 @@ export default function PanitiaIzinPage({
                         {/* Kolom Edit denah */}
                         <td className="py-4 px-4">
                           {isKetuaRow ? (
-                            <span className="text-[11px] text-[#7D766D]">
+                            <span className="text-[11px] text-[#9D968C]">
                               Semua akses
                             </span>
                           ) : (
@@ -500,7 +502,7 @@ export default function PanitiaIzinPage({
                         {/* Kolom Verifikasi bayar */}
                         <td className="py-4 px-4">
                           {isKetuaRow ? (
-                            <span className="text-[11px] text-[#7D766D]">
+                            <span className="text-[11px] text-[#9D968C]">
                               Semua akses
                             </span>
                           ) : (
@@ -562,9 +564,16 @@ export default function PanitiaIzinPage({
 
         {/* Modal Konfirmasi Hapus Panitia */}
         {modalHapus && (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <BingkaiDialog
+            idJudul="judul-hapus-panitia"
+            onTutup={() => setModalHapus(null)}
+            terkunci={sedangUpdateId === `hapus-${modalHapus.user_id}`}
+            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          >
             <div className="bg-[#191816] border border-[#2B2927] rounded-2xl max-w-md w-full p-6 space-y-4 text-[#F3EFEA]">
-              <h3 className="text-base font-bold">Hapus Panitia?</h3>
+              <h3 id="judul-hapus-panitia" className="text-base font-bold">
+                Hapus Panitia?
+              </h3>
               <p className="text-xs text-[#9D968C] leading-relaxed">
                 Akses{' '}
                 <span className="font-semibold text-[#F3EFEA]">
@@ -580,6 +589,7 @@ export default function PanitiaIzinPage({
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={sedangUpdateId === `hapus-${modalHapus.user_id}`}
                   onClick={() => setModalHapus(null)}
                   className="px-4 py-2 rounded-xl border border-[#2E2C29] text-xs font-medium text-[#B8B1A6]"
                 >
@@ -599,7 +609,7 @@ export default function PanitiaIzinPage({
                 </button>
               </div>
             </div>
-          </div>
+          </BingkaiDialog>
         )}
       </div>
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />

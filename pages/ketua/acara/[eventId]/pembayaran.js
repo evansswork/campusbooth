@@ -2,6 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
+import DialogBatalReservasi, {
+  lewatTenggatBayar,
+} from '../../../../components/ketua/DialogBatalReservasi';
+import DialogKonfirmasi from '../../../../components/ketua/DialogKonfirmasi';
+import {
+  formatRupiah,
+  formatTanggalJam,
+  formatTanggalLengkap,
+  formatTanggalPendek,
+} from '../../../../components/ketua/format';
 import { bukaFileSementara } from '../../../../components/ketua/fileSementara';
 import { dariInputWib, keInputWib } from '../../../../components/ketua/waktuWib';
 import { requireUser } from '@/lib/supabase/require-user';
@@ -11,55 +22,6 @@ import { BUCKET, PATH, cekFile, linkSementara } from '@/lib/storage';
 // Bukti yang masih menunggu verifikasi saat acara dibatalkan ikut tampil di mode
 // refund, karena baru bisa dikembalikan setelah buktinya diterima.
 const URUTAN_STATUS_REFUND = ['payment_review', 'awaiting_refund', 'refunded'];
-
-function formatRupiah(nominal) {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(Number(nominal) || 0);
-}
-
-function formatTanggalLengkap(tanggalStr) {
-  if (!tanggalStr) return '-';
-  const d = new Date(tanggalStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-  });
-}
-
-function formatTanggalPendek(tanggalStr) {
-  if (!tanggalStr) return '-';
-  const d = new Date(tanggalStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'Asia/Jakarta',
-  });
-}
-
-function formatTanggalJam(tanggalStr) {
-  if (!tanggalStr) return '-';
-  const d = new Date(tanggalStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  const tgl = d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'Asia/Jakarta',
-  });
-  const jam = d.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Jakarta',
-  });
-  return `${tgl}, ${jam.replace(':', '.')} WIB`;
-}
 
 function maskNomorRekening(noRek) {
   if (!noRek) return '';
@@ -315,7 +277,7 @@ function PanelVerifikasiBukti({
               <p className="text-xs font-semibold text-[#9D968C]">
                 Pratinjau file bukti transfer tidak tersedia
               </p>
-              <p className="text-[11px] text-[#6E6860]">
+              <p className="text-[11px] text-[#9D968C]">
                 Diunggah {formatTanggalJam(item.latest_proof?.uploaded_at)}
               </p>
               {pathBukti && (
@@ -356,7 +318,7 @@ function PanelVerifikasiBukti({
               />
             </button>
           ) : (
-            <div className="h-52 rounded-lg bg-[#1A1917] border border-[#2F2D29] flex items-center justify-center text-[11px] text-[#7D766D]">
+            <div className="h-52 rounded-lg bg-[#1A1917] border border-[#2F2D29] flex items-center justify-center text-[11px] text-[#9D968C]">
               Memuat bukti...
             </div>
           )}
@@ -542,6 +504,7 @@ export default function PembayaranKetuaPage({
     return pertama?.id || null;
   });
   const [fileBuktiRefund, setFileBuktiRefund] = useState(null);
+  const [modalRefund, setModalRefund] = useState(false);
   const [sedangProsesRefund, setSedangProsesRefund] = useState(false);
 
   // State khusus mode Pembayaran Normal
@@ -553,6 +516,7 @@ export default function PembayaranKetuaPage({
     return pertama?.id || null;
   });
   const [sedangProsesBayar, setSedangProsesBayar] = useState(false);
+  const [dialogBatal, setDialogBatal] = useState(null); // { item, lewatTenggat }
   const [sedangKirimUlangSurat, setSedangKirimUlangSurat] = useState(false);
 
   // State Modal K16: Tandai Tenant Mengundurkan Diri
@@ -638,7 +602,7 @@ export default function PembayaranKetuaPage({
       itemRefundAktif?.refund_account_name
   );
 
-  async function handleTandaiRefundSelesai() {
+  function bukaModalRefund() {
     if (!itemRefundAktif || !isKetua) return;
     if (!rekeningLengkap) {
       setPesan(
@@ -662,6 +626,15 @@ export default function PembayaranKetuaPage({
     const errFile = cekFile(BUCKET.BUKTI_REFUND, fileBuktiRefund);
     if (errFile) {
       setPesan(buatGalat('Bukti refund tidak bisa dipakai', errFile));
+      return;
+    }
+
+    setPesan(null);
+    setModalRefund(true);
+  }
+
+  async function handleTandaiRefundSelesai() {
+    if (!itemRefundAktif || !fileBuktiRefund || !isKetua || sedangProsesRefund) {
       return;
     }
 
@@ -705,6 +678,7 @@ export default function PembayaranKetuaPage({
       });
 
       setFileBuktiRefund(null);
+      setModalRefund(false);
       setPesan({
         jenis: 'sukses',
         teks: `Refund untuk ${itemRefundAktif.business_name} (Booth ${
@@ -938,8 +912,9 @@ export default function PembayaranKetuaPage({
     }
   }
 
-  async function handleBatalkanReservasiExpired() {
-    if (!itemPayAktif || !isKetua) return;
+  async function handleBatalkanReservasi(alasan) {
+    if (!dialogBatal || !isKetua || sedangProsesBayar) return;
+    const { item: target } = dialogBatal;
 
     setSedangProsesBayar(true);
     setPesan(null);
@@ -947,20 +922,21 @@ export default function PembayaranKetuaPage({
     try {
       const supabase = createClient();
       const { error } = await supabase.rpc('cancel_reservation', {
-        p_application_id: itemPayAktif.id,
-        p_reason: 'Melewati tenggat pembayaran',
+        p_application_id: target.id,
+        p_reason: alasan,
       });
 
       if (error) throw error;
 
       setDaftarPengajuan((prev) =>
-        prev.filter((item) => item.id !== itemPayAktif.id)
+        prev.filter((item) => item.id !== target.id)
       );
+      setDialogBatal(null);
       setPesan({
         jenis: 'sukses',
-        teks: `Reservasi ${itemPayAktif.business_name} dibatalkan. Booth ${
-          itemPayAktif.booths?.code || '-'
-        } kembali Tersedia.`,
+        teks: `Reservasi ${target.business_name} dibatalkan. Booth ${
+          target.booths?.code || '-'
+        } ${target.is_reopened_slot ? 'sekarang Ditutup' : 'kembali Tersedia'}.`,
       });
     } catch (err) {
       setPesan(buatGalat('Reservasi gagal dibatalkan', err));
@@ -1105,7 +1081,7 @@ export default function PembayaranKetuaPage({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-[#262422] text-[11px] font-medium text-[#7D766D]">
+                      <tr className="border-b border-[#262422] text-[11px] font-medium text-[#9D968C]">
                         <th className="py-3.5 px-5">Usaha</th>
                         <th className="py-3.5 px-3">Booth</th>
                         <th className="py-3.5 px-3">Nominal</th>
@@ -1118,7 +1094,7 @@ export default function PembayaranKetuaPage({
                         <tr>
                           <td
                             colSpan={5}
-                            className="py-12 text-center text-[#7D766D]"
+                            className="py-12 text-center text-[#9D968C]"
                           >
                             Tidak ada pembayaran yang perlu diverifikasi atau
                             di-refund.
@@ -1158,7 +1134,7 @@ export default function PembayaranKetuaPage({
                               </td>
                               <td className="py-4 px-3 whitespace-nowrap">
                                 {item.status === 'payment_review' ? (
-                                  <span className="text-[#7D766D]">
+                                  <span className="text-[#9D968C]">
                                     Setelah diverifikasi
                                   </span>
                                 ) : adaRekening ? (
@@ -1210,7 +1186,7 @@ export default function PembayaranKetuaPage({
                 </h2>
 
                 {!itemRefundAktif ? (
-                  <p className="text-xs text-[#7D766D] py-6 text-center">
+                  <p className="text-xs text-[#9D968C] py-6 text-center">
                     Pilih salah satu tenant di tabel sebelah kiri.
                   </p>
                 ) : itemRefundAktif.status === 'payment_review' ? (
@@ -1306,7 +1282,7 @@ export default function PembayaranKetuaPage({
                               ? fileBuktiRefund.name
                               : 'Unggah bukti transfer refund'}
                           </p>
-                          <p className="text-[11px] text-[#7D766D]">
+                          <p className="text-[11px] text-[#9D968C]">
                             PNG, JPG, atau PDF (maks. 5 MB)
                           </p>
                         </label>
@@ -1318,7 +1294,7 @@ export default function PembayaranKetuaPage({
                             !rekeningLengkap ||
                             !fileBuktiRefund
                           }
-                          onClick={handleTandaiRefundSelesai}
+                          onClick={bukaModalRefund}
                           className="w-full py-3 px-4 rounded-xl bg-[#A3D9BE] text-[#13241B] text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
                         >
                           {sedangProsesRefund
@@ -1338,6 +1314,30 @@ export default function PembayaranKetuaPage({
             </div>
           </div>
         </div>
+        {modalRefund && itemRefundAktif && (
+          <DialogKonfirmasi
+            judul="Tandai refund selesai?"
+            isi={
+              <>
+                <p>
+                  Pastikan {formatRupiah(itemRefundAktif.nominal_tagihan)} sudah
+                  ditransfer ke {itemRefundAktif.refund_bank}{' '}
+                  {itemRefundAktif.refund_account_no} a.n.{' '}
+                  {itemRefundAktif.refund_account_name}.
+                </p>
+                <p>
+                  {itemRefundAktif.business_name} akan melihat status Refund
+                  Selesai. Tindakan ini tidak dapat dibatalkan.
+                </p>
+              </>
+            }
+            labelKonfirmasi="Tandai selesai"
+            berbahaya
+            memproses={sedangProsesRefund}
+            onBatal={() => setModalRefund(false)}
+            onKonfirmasi={handleTandaiRefundSelesai}
+          />
+        )}
         <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
       </KetuaLayout>
     );
@@ -1430,7 +1430,7 @@ export default function PembayaranKetuaPage({
             <div className="lg:col-span-5 bg-[#181715] rounded-2xl border border-[#2A2825] overflow-hidden">
               <div className="divide-y divide-[#23211F]">
                 {daftarPembayaranNormal.length === 0 ? (
-                  <div className="py-12 px-6 text-center text-xs text-[#7D766D]">
+                  <div className="py-12 px-6 text-center text-xs text-[#9D968C]">
                     Belum ada data pembayaran pada kategori ini.
                   </div>
                 ) : (
@@ -1482,7 +1482,7 @@ export default function PembayaranKetuaPage({
 
                         {item.status === 'payment_review' &&
                           item.latest_proof?.uploaded_at && (
-                            <p className="text-[11px] text-[#7D766D]">
+                            <p className="text-[11px] text-[#9D968C]">
                               Diunggah{' '}
                               {formatTanggalJam(item.latest_proof.uploaded_at)}
                             </p>
@@ -1505,7 +1505,7 @@ export default function PembayaranKetuaPage({
             {/* KOLOM KANAN: Detail Pembayaran & Aksi */}
             <div className="lg:col-span-7 bg-[#181715] rounded-2xl border border-[#2A2825] p-6">
               {!itemPayAktif ? (
-                <div className="py-16 text-center text-xs text-[#7D766D]">
+                <div className="py-16 text-center text-xs text-[#9D968C]">
                   Pilih salah satu tenant di sebelah kiri untuk melihat detail
                   pembayaran.
                 </div>
@@ -1568,10 +1568,15 @@ export default function PembayaranKetuaPage({
                         <button
                           type="button"
                           disabled={sedangProsesBayar}
-                          onClick={handleBatalkanReservasiExpired}
+                          onClick={() =>
+                            setDialogBatal({
+                              item: itemPayAktif,
+                              lewatTenggat: lewatTenggatBayar(itemPayAktif),
+                            })
+                          }
                           className="px-4 py-2.5 rounded-xl bg-[#2A1717] border border-[#592729] text-xs font-bold text-[#F2A0A0] hover:bg-[#381C1E] transition"
                         >
-                          Batalkan reservasi &amp; buka booth kembali
+                          Batalkan reservasi
                         </button>
                       )}
                     </div>
@@ -1652,7 +1657,12 @@ export default function PembayaranKetuaPage({
       {/* MODAL K16: TANDAI TENANT MENGUNDURKAN DIRI (KHUSUS KETUA)           */}
       {/* =================================================================== */}
       {modalMundurTerbuka && itemPayAktif && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+        <BingkaiDialog
+          idJudul="judul-mundur"
+          onTutup={() => setModalMundurTerbuka(false)}
+          terkunci={sedangProsesMundur}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
+        >
           <div className="w-full max-w-md rounded-3xl bg-[#1D1B18] border border-[#34302B] p-6 shadow-2xl space-y-5">
             {/* Ikon Peringatan Segitiga Merah */}
             <div className="w-9 h-9 rounded-xl bg-[#311A1B] border border-[#5E2A2C] flex items-center justify-center text-[#E87A7A]">
@@ -1671,7 +1681,10 @@ export default function PembayaranKetuaPage({
 
             {/* Judul & Deskripsi */}
             <div className="space-y-2">
-              <h3 className="text-xl font-extrabold text-[#F7F4EF] leading-snug">
+              <h3
+                id="judul-mundur"
+                className="text-xl font-extrabold text-[#F7F4EF] leading-snug"
+              >
                 Tandai {itemPayAktif.business_name} mengundurkan diri?
               </h3>
               <p className="text-xs text-[#A8A095] leading-relaxed">
@@ -1687,10 +1700,11 @@ export default function PembayaranKetuaPage({
             <form onSubmit={handleKonfirmasiMundur} className="space-y-4">
               {/* Catatan (Wajib) */}
               <div className="space-y-2">
-                <label className="block text-xs font-bold text-[#E8E3DA]">
+                <label htmlFor="pembayaran-catatan" className="block text-xs font-bold text-[#E8E3DA]">
                   Catatan (wajib)
                 </label>
                 <textarea
+                  id="pembayaran-catatan"
                   rows={3}
                   required
                   value={catatanMundur}
@@ -1749,7 +1763,17 @@ export default function PembayaranKetuaPage({
               </div>
             </form>
           </div>
-        </div>
+        </BingkaiDialog>
+      )}
+
+      {dialogBatal && (
+        <DialogBatalReservasi
+          pengajuan={dialogBatal.item}
+          lewatTenggat={dialogBatal.lewatTenggat}
+          memproses={sedangProsesBayar}
+          onBatal={() => setDialogBatal(null)}
+          onKonfirmasi={handleBatalkanReservasi}
+        />
       )}
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </KetuaLayout>

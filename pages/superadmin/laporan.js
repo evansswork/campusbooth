@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
+import BingkaiDialog from '@/components/ketua/BingkaiDialog';
 import PopupGalat from '@/components/ketua/PopupGalat';
 import { buatGalat } from '@/components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
@@ -233,9 +234,17 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
 
       {/* Modal */}
       {selected && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <BingkaiDialog
+          idJudul="judul-tinjau-laporan"
+          onTutup={() => setSelected(null)}
+          terkunci={submitting}
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+        >
           <div className="bg-[#1B1A18] border border-[#2C2A27] rounded-2xl max-w-lg w-full p-6">
-            <h3 className="text-[17px] font-semibold text-[#F4EFE6]">
+            <h3
+              id="judul-tinjau-laporan"
+              className="text-[17px] font-semibold text-[#F4EFE6]"
+            >
               Tinjau Laporan
             </h3>
             <p className="text-[13px] text-[#8F897F] mt-0.5 mb-4">
@@ -244,10 +253,11 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
             <div className="bg-[#111110] border border-[#262522] rounded-xl p-4 text-[13px] text-[#D2CCC0] mb-4">
               {selected.reason}
             </div>
-            <label className="block text-[12px] text-[#BDB7AC] mb-1.5">
+            <label htmlFor="laporan-catatan-tinjauan" className="block text-[12px] text-[#BDB7AC] mb-1.5">
               Catatan tinjauan (opsional)
             </label>
             <textarea
+              id="laporan-catatan-tinjauan"
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
@@ -256,6 +266,7 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={() => setSelected(null)}
                 className="px-4 py-2 text-[13px] text-[#9E988E] hover:text-[#F4EFE6]"
               >
@@ -279,7 +290,7 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
               </button>
             </div>
           </div>
-        </div>
+        </BingkaiDialog>
       )}
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </SuperadminLayout>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
+import DialogKonfirmasi from '@/components/ketua/DialogKonfirmasi';
 import PopupGalat from '@/components/ketua/PopupGalat';
 import { buatGalat } from '@/components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
@@ -111,6 +112,7 @@ export default function SuperadminAkunPage({
   const [loading, setLoading] = useState(false);
   const [submittingChair, setSubmittingChair] = useState(false);
   const [actionEmail, setActionEmail] = useState(null);
+  const [targetAkses, setTargetAkses] = useState(null);
   const [pesan, setPesan] = useState(null);
 
   const [pendingReports, setPendingReports] = useState(initialPendingReports);
@@ -161,12 +163,10 @@ export default function SuperadminAkunPage({
     });
   };
 
-  const handleToggleChair = async (akun) => {
+  const handleToggleChair = async () => {
+    if (!targetAkses || actionEmail) return;
+    const akun = targetAkses;
     const grant = !akun.can_chair;
-    const konfirmasi = grant
-      ? `Berikan akses Ketua Acara ke ${akun.email}?`
-      : `Cabut akses Ketua Acara dari ${akun.email}?`;
-    if (!window.confirm(konfirmasi)) return;
 
     setActionEmail(akun.email);
     setPesan(null);
@@ -185,6 +185,7 @@ export default function SuperadminAkunPage({
       );
       return;
     }
+    setTargetAkses(null);
 
     setAccounts((prev) =>
       prev.map((row) =>
@@ -270,10 +271,11 @@ export default function SuperadminAkunPage({
               className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end"
             >
               <div className="flex-1">
-                <label className="block text-[12px] font-medium text-[#BDB7AC] mb-1.5">
+                <label htmlFor="akun-email-akun-terdaftar" className="block text-[12px] font-medium text-[#BDB7AC] mb-1.5">
                   Email akun terdaftar
                 </label>
                 <input
+                  id="akun-email-akun-terdaftar"
                   type="email"
                   required
                   value={emailInput}
@@ -377,7 +379,7 @@ export default function SuperadminAkunPage({
                             <button
                               type="button"
                               disabled={actionEmail === akun.email}
-                              onClick={() => handleToggleChair(akun)}
+                              onClick={() => setTargetAkses(akun)}
                               className={`px-3 py-1.5 text-[12px] font-medium rounded-lg transition disabled:opacity-50 ${
                                 akun.can_chair
                                   ? 'bg-[#2A1C1C] hover:bg-[#3A2424] text-[#F2B5B5] border border-[#522E2E]'
@@ -510,6 +512,29 @@ export default function SuperadminAkunPage({
           </div>
         </div>
       </div>
+      {targetAkses && (
+        <DialogKonfirmasi
+          judul={
+            targetAkses.can_chair
+              ? 'Cabut akses Ketua Acara?'
+              : 'Berikan akses Ketua Acara?'
+          }
+          isi={
+            <p>
+              {targetAkses.can_chair
+                ? `${targetAkses.email} tidak bisa lagi membuat acara baru. Acara yang sudah dibuatnya tetap dikelola olehnya.`
+                : `${targetAkses.email} akan bisa membuat acara dan menjadi Ketua acara tersebut.`}
+            </p>
+          }
+          labelKonfirmasi={
+            targetAkses.can_chair ? 'Cabut akses' : 'Berikan akses'
+          }
+          berbahaya={targetAkses.can_chair}
+          memproses={Boolean(actionEmail)}
+          onBatal={() => setTargetAkses(null)}
+          onKonfirmasi={handleToggleChair}
+        />
+      )}
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </SuperadminLayout>
   );

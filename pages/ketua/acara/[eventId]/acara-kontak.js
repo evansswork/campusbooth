@@ -3,26 +3,19 @@ import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
-import { dariInputWib, keInputWib } from '../../../../components/ketua/waktuWib';
+import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
+import {
+  formatRupiah,
+  formatTanggalLengkap,
+} from '../../../../components/ketua/format';
+import {
+  cekJadwalAcara,
+  dariInputWib,
+  keInputWib,
+} from '../../../../components/ketua/waktuWib';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET, PATH, cekFile } from '@/lib/storage';
-
-function formatTanggalPendek(isoString) {
-  if (!isoString) return null;
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Jakarta',
-  });
-}
-
-function formatRupiah(nilai) {
-  return new Intl.NumberFormat('id-ID').format(Number(nilai) || 0);
-}
 
 function toInputDate(isoString) {
   if (!isoString) return '';
@@ -222,8 +215,9 @@ export default function AcaraKontakPage({
       `${ringkasanBatal.sedangDiverifikasiCount} bukti transfer menunggu verifikasi`,
   ].filter(Boolean);
   const belumBisaSelesai = pembayaranBelumTuntas.length > 0;
-  const tanggalTerbit = formatTanggalPendek(
-    acara.first_published_at || acara.created_at
+  const tanggalTerbit = formatTanggalLengkap(
+    acara.first_published_at || acara.created_at,
+    null
   );
 
   const bisaKonfirmasiBatal = useMemo(() => {
@@ -249,6 +243,26 @@ export default function AcaraKontakPage({
     e.preventDefault();
     if (!bolehKelola) return;
 
+    // Hanya diperiksa bila jadwalnya diubah, supaya acara lama dengan jadwal lain
+    // tetap bisa memperbarui kontak dan rekeningnya.
+    const jadwalBerubah =
+      form.start_date !== toInputDate(acara.start_date) ||
+      form.end_date !== toInputDate(acara.end_date) ||
+      form.registration_opens_at !== keInputWib(acara.registration_opens_at) ||
+      form.registration_closes_at !== keInputWib(acara.registration_closes_at);
+    const alasanJadwal =
+      jadwalBerubah &&
+      cekJadwalAcara({
+        mulai: form.start_date,
+        selesai: form.end_date,
+        buka: dariInputWib(form.registration_opens_at),
+        tutup: dariInputWib(form.registration_closes_at),
+      });
+    if (alasanJadwal) {
+      setPesan(buatGalat('Perubahan acara belum bisa disimpan', alasanJadwal));
+      return;
+    }
+
     setSedangSimpan(true);
     setPesan(null);
 
@@ -263,12 +277,8 @@ export default function AcaraKontakPage({
               start_date: form.start_date || null,
               end_date: form.end_date || null,
             }),
-        registration_opens_at: form.registration_opens_at
-          ? dariInputWib(form.registration_opens_at)
-          : null,
-        registration_closes_at: form.registration_closes_at
-          ? dariInputWib(form.registration_closes_at)
-          : null,
+        registration_opens_at: dariInputWib(form.registration_opens_at),
+        registration_closes_at: dariInputWib(form.registration_closes_at),
         payment_bank: form.payment_bank.trim() || null,
         payment_account_no: form.payment_account_no.trim() || null,
         payment_account_name: form.payment_account_name.trim() || null,
@@ -503,8 +513,9 @@ export default function AcaraKontakPage({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className={labelClass}>Nama acara</label>
+                    <label htmlFor="acara-kontak-nama-acara" className={labelClass}>Nama acara</label>
                     <input
+                      id="acara-kontak-nama-acara"
                       type="text"
                       required
                       disabled={!bolehKelola || isCancelled}
@@ -516,8 +527,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Lokasi</label>
+                    <label htmlFor="acara-kontak-lokasi" className={labelClass}>Lokasi</label>
                     <input
+                      id="acara-kontak-lokasi"
                       type="text"
                       disabled={!bolehKelola || isCancelled}
                       value={form.location}
@@ -528,8 +540,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Tanggal mulai</label>
+                    <label htmlFor="acara-kontak-tanggal-mulai" className={labelClass}>Tanggal mulai</label>
                     <input
+                      id="acara-kontak-tanggal-mulai"
                       type="date"
                       disabled={!bolehKelola || isCancelled || tanggalTerkunci}
                       value={form.start_date}
@@ -539,8 +552,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Tanggal selesai</label>
+                    <label htmlFor="acara-kontak-tanggal-selesai" className={labelClass}>Tanggal selesai</label>
                     <input
+                      id="acara-kontak-tanggal-selesai"
                       type="date"
                       disabled={!bolehKelola || isCancelled || tanggalTerkunci}
                       value={form.end_date}
@@ -550,8 +564,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Pengajuan dibuka (WIB)</label>
+                    <label htmlFor="acara-kontak-pengajuan-dibuka" className={labelClass}>Pengajuan dibuka (WIB)</label>
                     <input
+                      id="acara-kontak-pengajuan-dibuka"
                       type="datetime-local"
                       disabled={!bolehKelola || isCancelled}
                       value={form.registration_opens_at}
@@ -563,8 +578,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Pengajuan ditutup (WIB)</label>
+                    <label htmlFor="acara-kontak-pengajuan-ditutup" className={labelClass}>Pengajuan ditutup (WIB)</label>
                     <input
+                      id="acara-kontak-pengajuan-ditutup"
                       type="datetime-local"
                       disabled={!bolehKelola || isCancelled}
                       value={form.registration_closes_at}
@@ -592,8 +608,9 @@ export default function AcaraKontakPage({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className={labelClass}>Bank</label>
+                    <label htmlFor="acara-kontak-bank" className={labelClass}>Bank</label>
                     <input
+                      id="acara-kontak-bank"
                       type="text"
                       disabled={!bolehKelola || isCancelled}
                       value={form.payment_bank}
@@ -604,8 +621,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Nomor rekening</label>
+                    <label htmlFor="acara-kontak-nomor-rekening" className={labelClass}>Nomor rekening</label>
                     <input
+                      id="acara-kontak-nomor-rekening"
                       type="text"
                       disabled={!bolehKelola || isCancelled}
                       value={form.payment_account_no}
@@ -618,8 +636,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Atas nama</label>
+                    <label htmlFor="acara-kontak-atas-nama" className={labelClass}>Atas nama</label>
                     <input
+                      id="acara-kontak-atas-nama"
                       type="text"
                       disabled={!bolehKelola || isCancelled}
                       value={form.payment_account_name}
@@ -632,8 +651,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Tenggat unggah bukti</label>
+                    <label htmlFor="acara-kontak-tenggat-unggah-bukti" className={labelClass}>Tenggat unggah bukti</label>
                     <input
+                      id="acara-kontak-tenggat-unggah-bukti"
                       type="text"
                       readOnly
                       disabled={!bolehKelola || isCancelled}
@@ -646,11 +666,12 @@ export default function AcaraKontakPage({
 
                 {/* Kotak Ketentuan Pembatalan */}
                 <div className="p-4 rounded-xl bg-[#131312] border border-[#262422] space-y-1.5">
-                  <label className="block text-[11px] font-medium text-[#8C857B]">
+                  <label htmlFor="acara-kontak-ketentuan-pembatalan" className="block text-[11px] font-medium text-[#8C857B]">
                     Ketentuan pembatalan (tampil di halaman bayar, email, dan
                     surat)
                   </label>
                   <textarea
+                    id="acara-kontak-ketentuan-pembatalan"
                     rows={2}
                     disabled={!bolehKelola || isCancelled}
                     value={form.payment_instructions}
@@ -670,8 +691,9 @@ export default function AcaraKontakPage({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className={labelClass}>Nama penandatangan</label>
+                    <label htmlFor="acara-kontak-nama-penandatangan" className={labelClass}>Nama penandatangan</label>
                     <input
+                      id="acara-kontak-nama-penandatangan"
                       type="text"
                       disabled={!bolehKelola || isCancelled}
                       value={form.signer_name}
@@ -682,8 +704,9 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>Jabatan penandatangan</label>
+                    <label htmlFor="acara-kontak-jabatan-penandatangan" className={labelClass}>Jabatan penandatangan</label>
                     <input
+                      id="acara-kontak-jabatan-penandatangan"
                       type="text"
                       disabled={!bolehKelola || isCancelled}
                       value={form.signer_title}
@@ -694,10 +717,11 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>
+                    <label htmlFor="acara-kontak-tanda-tangan" className={labelClass}>
                       Tanda tangan (PNG, maks 1 MB)
                     </label>
                     <input
+                      id="acara-kontak-tanda-tangan"
                       type="file"
                       accept="image/png"
                       disabled={
@@ -720,10 +744,11 @@ export default function AcaraKontakPage({
                   </div>
 
                   <div>
-                    <label className={labelClass}>
+                    <label htmlFor="acara-kontak-cap-panitia" className={labelClass}>
                       Cap panitia (PNG, maks 1 MB)
                     </label>
                     <input
+                      id="acara-kontak-cap-panitia"
                       type="file"
                       accept="image/png"
                       disabled={
@@ -757,8 +782,9 @@ export default function AcaraKontakPage({
                 </h2>
 
                 <div>
-                  <label className={labelClass}>Nama kontak</label>
+                  <label htmlFor="acara-kontak-nama-kontak" className={labelClass}>Nama kontak</label>
                   <input
+                    id="acara-kontak-nama-kontak"
                     type="text"
                     disabled={!bolehKelola || isCancelled}
                     value={form.contact_name}
@@ -769,8 +795,9 @@ export default function AcaraKontakPage({
                 </div>
 
                 <div>
-                  <label className={labelClass}>WhatsApp</label>
+                  <label htmlFor="acara-kontak-whatsapp" className={labelClass}>WhatsApp</label>
                   <input
+                    id="acara-kontak-whatsapp"
                     type="text"
                     disabled={!bolehKelola || isCancelled}
                     value={form.contact_whatsapp}
@@ -783,8 +810,9 @@ export default function AcaraKontakPage({
                 </div>
 
                 <div>
-                  <label className={labelClass}>Email</label>
+                  <label htmlFor="acara-kontak-email" className={labelClass}>Email</label>
                   <input
+                    id="acara-kontak-email"
                     type="email"
                     disabled={!bolehKelola || isCancelled}
                     value={form.contact_email}
@@ -797,8 +825,9 @@ export default function AcaraKontakPage({
                 </div>
 
                 <div>
-                  <label className={labelClass}>Jam layanan</label>
+                  <label htmlFor="acara-kontak-jam-layanan" className={labelClass}>Jam layanan</label>
                   <input
+                    id="acara-kontak-jam-layanan"
                     type="text"
                     disabled={!bolehKelola || isCancelled}
                     value={form.service_hours}
@@ -895,12 +924,12 @@ export default function AcaraKontakPage({
                     />
                     <p
                       className={`text-xs font-bold ${
-                        isCompleted ? 'text-[#F5F2EC]' : 'text-[#6E6860]'
+                        isCompleted ? 'text-[#F5F2EC]' : 'text-[#9D968C]'
                       }`}
                     >
                       Selesai
                     </p>
-                    <p className="text-[11px] text-[#6E6860] mt-0.5">
+                    <p className="text-[11px] text-[#9D968C] mt-0.5">
                       Buka feedback &amp; evaluasi
                     </p>
                   </div>
@@ -936,7 +965,7 @@ export default function AcaraKontakPage({
                         >
                           Kembali ke Draf
                         </button>
-                        <p className="text-[11px] text-[#7D766D] leading-relaxed">
+                        <p className="text-[11px] text-[#9D968C] leading-relaxed">
                           {denahTerkunci
                             ? 'Tidak tersedia: sudah ada pengajuan yang disetujui, denah terkunci.'
                             : isCompleted
@@ -1017,9 +1046,14 @@ export default function AcaraKontakPage({
         {/* ================================================================= */}
         {modalKonfirmasiStatus &&
           modalKonfirmasiStatus.status === 'finished' && (
-            <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <BingkaiDialog
+              idJudul="judul-status"
+              onTutup={tutupModalStatus}
+              terkunci={sedangUbahStatus}
+              className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+            >
               <div className="bg-[#191816] border border-[#2B2927] rounded-2xl max-w-md w-full p-6 space-y-4 text-[#F3EFEA]">
-                <h3 className="text-base font-bold">
+                <h3 id="judul-status" className="text-base font-bold">
                   {modalKonfirmasiStatus.judul}
                 </h3>
                 <p className="text-xs text-[#9D968C] leading-relaxed">
@@ -1044,7 +1078,7 @@ export default function AcaraKontakPage({
                   </button>
                 </div>
               </div>
-            </div>
+            </BingkaiDialog>
           )}
 
         {/* ================================================================= */}
@@ -1052,7 +1086,12 @@ export default function AcaraKontakPage({
         {/* ================================================================= */}
         {modalKonfirmasiStatus &&
           modalKonfirmasiStatus.status === 'cancelled' && (
-            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <BingkaiDialog
+              idJudul="judul-status"
+              onTutup={tutupModalStatus}
+              terkunci={sedangUbahStatus}
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4"
+            >
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1093,7 +1132,10 @@ export default function AcaraKontakPage({
 
                 {/* Judul & Penjelasan */}
                 <div className="space-y-2">
-                  <h3 className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug">
+                  <h3
+                    id="judul-status"
+                    className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug"
+                  >
                     Batalkan {form.name}?
                   </h3>
                   <p className="text-xs text-[#9D968C] leading-relaxed">
@@ -1110,7 +1152,7 @@ export default function AcaraKontakPage({
                       {ringkasanBatal.terkonfirmasiCount} tenant Terkonfirmasi
                     </span>
                     <span className="font-semibold text-[#F7D7D7] text-right">
-                      → Menunggu Refund, total Rp
+                      → Menunggu Refund, total{' '}
                       {formatRupiah(ringkasanBatal.totalRefund)}
                     </span>
                   </div>
@@ -1138,10 +1180,11 @@ export default function AcaraKontakPage({
 
                 {/* Input Alasan Pembatalan */}
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-[#EAE5DC]">
+                  <label htmlFor="acara-kontak-alasan-pembatalan" className="block text-xs font-bold text-[#EAE5DC]">
                     Alasan pembatalan (dikirim ke semua tenant)
                   </label>
                   <textarea
+                    id="acara-kontak-alasan-pembatalan"
                     rows={3}
                     required
                     placeholder="Tuliskan alasan pembatalan acara untuk seluruh tenant..."
@@ -1153,10 +1196,11 @@ export default function AcaraKontakPage({
 
                 {/* Input Konfirmasi Ketik BATALKAN */}
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-[#EAE5DC]">
+                  <label htmlFor="acara-kontak-ketik-batalkan-untuk-melanjutkan" className="block text-xs font-bold text-[#EAE5DC]">
                     Ketik BATALKAN untuk melanjutkan
                   </label>
                   <input
+                    id="acara-kontak-ketik-batalkan-untuk-melanjutkan"
                     type="text"
                     required
                     placeholder="BATALKAN"
@@ -1185,7 +1229,7 @@ export default function AcaraKontakPage({
                   </button>
                 </div>
               </form>
-            </div>
+            </BingkaiDialog>
           )}
       </div>
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
