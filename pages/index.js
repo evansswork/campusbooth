@@ -263,8 +263,8 @@ export default function Beranda({ acara, semuaBooth }) {
               </Link>
             </Reveal>
 
-            <Reveal delay={120} className="grid items-start gap-6 lg:grid-cols-12">
-              <div key={tabPratinjau} className="cb-fade-up lg:col-span-8" style={{ animationDuration: '450ms' }}>
+            <Reveal delay={120} className="grid items-stretch gap-6 lg:grid-cols-12">
+              <div key={tabPratinjau} className="cb-fade-up flex flex-col lg:col-span-8" style={{ animationDuration: '450ms' }}>
                 {tabPratinjau === '2d' && (
                   <Denah
                     acara={acaraUtama}
@@ -284,14 +284,14 @@ export default function Beranda({ acara, semuaBooth }) {
                   />
                 )}
                 {tabPratinjau === 'list' && (
-                  <div className="overflow-hidden rounded-2xl border border-line bg-[#141311] shadow-[0_20px_50px_-20px_rgba(0,0,0,0.7)]">
+                  <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-[#141311] shadow-[0_20px_50px_-20px_rgba(0,0,0,0.7)]">
                     <div className="flex items-center justify-between border-b border-line bg-[#11100F] px-4 py-2.5 text-xs">
                       <span className="font-semibold text-ink">{acaraUtama.name} · Daftar Lapak</span>
                       <span className="text-muted">
                         {cocokDenah ? `${cocokDenah.size} cocok` : `${boothsUtama.length} total booth`}
                       </span>
                     </div>
-                    <div className="grid max-h-[460px] gap-2.5 overflow-y-auto p-4 sm:grid-cols-2">
+                    <div className="grid max-h-[500px] flex-1 content-start gap-2.5 overflow-y-auto p-4 sm:grid-cols-2">
                       {(cocokDenah ? boothsUtama.filter((b) => cocokDenah.has(b.booth_id)) : boothsUtama).map((b) => {
                         const aktif = boothDipilih?.booth_id === b.booth_id
                         const ukuran = formatUkuranBooth(b)
@@ -324,23 +324,23 @@ export default function Beranda({ acara, semuaBooth }) {
                 )}
               </div>
 
-              {/* Kartu gading detail booth terpilih di kanan (D01) */}
+              {/* Kartu gading detail booth terpilih di kanan — tingginya sejajar penuh dengan kotak denah */}
               {boothDipilih && (
-                <div className="rounded-3xl border border-[#E5DEC9] bg-[#F4EFE6] p-6 text-[#1A1816] shadow-[0_24px_60px_-15px_rgba(0,0,0,0.65)] lg:sticky lg:top-22 lg:col-span-4">
+                <div className="flex h-full flex-col justify-between rounded-2xl border border-[#E5DEC9] bg-[#F4EFE6] p-6 text-[#1A1816] shadow-[0_24px_60px_-15px_rgba(0,0,0,0.65)] sm:p-7 lg:col-span-4">
                   <div key={boothDipilih.booth_id} className="cb-fade-in">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <span className="block text-[10px] font-bold tracking-[0.2em] text-[#8C7A57] uppercase">
                           Detail Booth
                         </span>
-                        <span className="mt-0.5 block font-display text-4xl leading-none font-extrabold">
+                        <span className="mt-1 block font-display text-4xl leading-none font-extrabold sm:text-[2.65rem]">
                           {boothDipilih.code}
                         </span>
                       </div>
                       <StatusBadge peta={STATUS_BOOTH} status={boothDipilih.status} />
                     </div>
 
-                    <p className="mt-2.5 flex items-center gap-1.5 text-xs leading-relaxed text-[#5C574F]">
+                    <p className="mt-3 flex items-center gap-1.5 text-xs leading-relaxed text-[#5C574F]">
                       <Icon name="pin" size={13} className="text-[#8C7A57]" />
                       <span>
                         {infoPos?.ringkas} · {acaraUtama.location}
@@ -348,7 +348,7 @@ export default function Beranda({ acara, semuaBooth }) {
                     </p>
 
                     {boothDipilih.business_name && (
-                      <div className="mt-3.5 flex items-center gap-2 rounded-xl border border-[#DDD5C8] bg-[#EAE3D5] px-3 py-2 text-xs">
+                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-[#DDD5C8] bg-[#EAE3D5] px-3.5 py-2.5 text-xs">
                         {boothDipilih.design_color && (
                           <span
                             className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15"
@@ -360,14 +360,18 @@ export default function Beranda({ acara, semuaBooth }) {
                       </div>
                     )}
 
-                    <dl className="mt-4 divide-y divide-[#DDD5C8] border-y border-[#DDD5C8] text-xs">
-                      <div className="flex items-center justify-between py-2.5">
+                    <dl className="mt-5 divide-y divide-[#DDD5C8] border-y border-[#DDD5C8] text-xs">
+                      <div className="flex items-center justify-between py-3.5">
+                        <dt className="text-[#6E675C]">Acara</dt>
+                        <dd className="truncate pl-4 font-semibold">{acaraUtama.name}</dd>
+                      </div>
+                      <div className="flex items-center justify-between py-3.5">
                         <dt className="text-[#6E675C]">Ukuran lapak</dt>
                         <dd className="font-semibold">{formatUkuranBooth(boothDipilih)}</dd>
                       </div>
-                      <div className="py-2.5">
+                      <div className="py-3.5">
                         <dt className="text-[#6E675C]">Fasilitas termasuk</dt>
-                        <dd className="mt-2 flex flex-wrap gap-1.5">
+                        <dd className="mt-2.5 flex flex-wrap gap-1.5">
                           {(boothDipilih.facilities?.length
                             ? boothDipilih.facilities.map(labelFasilitas)
                             : ['Standar bazar']
@@ -382,7 +386,7 @@ export default function Beranda({ acara, semuaBooth }) {
                         </dd>
                       </div>
                       {infoPos?.tetangga?.length > 0 && (
-                        <div className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="flex items-center justify-between gap-3 py-3.5">
                           <dt className="text-[#6E675C]">Tetangga</dt>
                           <dd className="flex flex-wrap justify-end gap-1.5">
                             {infoPos.tetangga.map((t) => {
@@ -398,7 +402,7 @@ export default function Beranda({ acara, semuaBooth }) {
                                   type="button"
                                   onClick={() => setPilihId(t.booth_id)}
                                   title={`Lihat booth ${t.code}`}
-                                  className="cb-press inline-flex items-center gap-1.5 rounded-full border border-[#D5CBB9] bg-[#EAE3D6] px-2.5 py-0.5 text-[11px] font-semibold text-[#2A2620] hover:border-[#8C7A57] hover:bg-[#E2D9C8]"
+                                  className="cb-press inline-flex items-center gap-1.5 rounded-full border border-[#D5CBB9] bg-[#EAE3D6] px-2.5 py-1 text-[11px] font-semibold text-[#2A2620] hover:border-[#8C7A57] hover:bg-[#E2D9C8]"
                                 >
                                   <span className={`h-1.5 w-1.5 rounded-full ${warnaDot}`} />
                                   <span>{t.code}</span>
@@ -412,36 +416,36 @@ export default function Beranda({ acara, semuaBooth }) {
                         </div>
                       )}
                     </dl>
-
-                    <div className="mt-5 flex items-baseline justify-between gap-2">
-                      <div>
-                        <span className="block text-[10px] font-semibold tracking-[0.16em] text-[#6E675C] uppercase">
-                          Harga sewa
-                        </span>
-                        <div className="mt-0.5 flex items-baseline gap-1.5">
-                          <span className="font-display text-2xl font-extrabold">{rupiah(boothDipilih.price)}</span>
-                          <span className="text-xs text-[#6E675C]">/ acara</span>
-                        </div>
-                      </div>
-                    </div>
                   </div>
 
-                  <Link
-                    href={
-                      boothDipilih.status === 'available'
-                        ? `/acara/${acaraUtama.slug}/ajukan?booth=${boothDipilih.booth_id}`
-                        : `/acara/${acaraUtama.slug}?booth=${boothDipilih.code}`
-                    }
-                    className="cb-btn mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#131312] px-5 text-xs font-bold tracking-wider text-[#F2EEE7] uppercase hover:bg-[#2A2620] hover:shadow-[0_10px_24px_-8px_rgba(0,0,0,0.5)]"
-                  >
-                    {boothDipilih.status === 'available'
-                      ? `Ajukan Booth ${boothDipilih.code}`
-                      : 'Buka Denah Lengkap'}
-                    <span className="cb-arrow">→</span>
-                  </Link>
-                  <p className="mt-2.5 text-center text-[11px] text-[#6E675C]">
-                    Bayar setelah proposal disetujui. Tidak ada biaya pendaftaran.
-                  </p>
+                  <div className="pt-6">
+                    <div>
+                      <span className="block text-[10px] font-semibold tracking-[0.16em] text-[#6E675C] uppercase">
+                        Harga sewa
+                      </span>
+                      <div className="mt-0.5 flex items-baseline gap-1.5">
+                        <span className="font-display text-3xl font-extrabold">{rupiah(boothDipilih.price)}</span>
+                        <span className="text-xs text-[#6E675C]">/ acara</span>
+                      </div>
+                    </div>
+
+                    <Link
+                      href={
+                        boothDipilih.status === 'available'
+                          ? `/acara/${acaraUtama.slug}/ajukan?booth=${boothDipilih.booth_id}`
+                          : `/acara/${acaraUtama.slug}?booth=${boothDipilih.code}`
+                      }
+                      className="cb-btn mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#131312] px-5 text-xs font-bold tracking-wider text-[#F2EEE7] uppercase hover:bg-[#2A2620] hover:shadow-[0_10px_24px_-8px_rgba(0,0,0,0.5)]"
+                    >
+                      {boothDipilih.status === 'available'
+                        ? `Ajukan Booth ${boothDipilih.code}`
+                        : 'Buka Denah Lengkap'}
+                      <span className="cb-arrow">→</span>
+                    </Link>
+                    <p className="mt-2.5 text-center text-[11px] text-[#6E675C]">
+                      Bayar setelah proposal disetujui. Tidak ada biaya pendaftaran.
+                    </p>
+                  </div>
                 </div>
               )}
             </Reveal>
