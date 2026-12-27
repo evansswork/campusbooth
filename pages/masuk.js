@@ -48,7 +48,7 @@ export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = 
     // 1. Jika ada query next yang aman -> kembali ke halaman asal.
     // 2. Superadmin -> /superadmin/akun
     // 3. Ketua (can_chair) atau anggota panitia (event_members) -> /ketua
-    // 4. Tenant / publik -> /pengajuan
+    // 4. Tenant / publik -> / (Beranda)
     const nextAman = tujuanAman(next)
     if (nextAman) {
       router.replace(nextAman)
@@ -75,7 +75,7 @@ export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = 
         return
       }
     }
-    router.replace('/pengajuan')
+    router.replace('/')
   }
 
   const nextStr = typeof next === 'string' ? next : ''

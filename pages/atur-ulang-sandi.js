@@ -37,7 +37,7 @@ export default function AturUlangSandi({ email }) {
       )
     }
     setBerhasil(true)
-    setTimeout(() => router.push('/pengajuan'), 1800)
+    setTimeout(() => router.push('/'), 1800)
   }
 
   return (
@@ -49,9 +49,9 @@ export default function AturUlangSandi({ email }) {
       {berhasil ? (
         <div className="space-y-4">
           <Alert warna="ok" judul="Kata sandi berhasil diperbarui">
-            Mengarahkan ke Pengajuan Saya…
+            Mengarahkan ke Beranda…
           </Alert>
-          <Link href="/pengajuan" className="block text-center text-sm font-semibold text-primary hover:underline">
+          <Link href="/" className="block text-center text-sm font-semibold text-primary hover:underline">
             Lanjut sekarang →
           </Link>
         </div>

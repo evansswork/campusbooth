@@ -14,6 +14,27 @@ function bulatkan2Desimal(angka) {
   return Math.round(angka * 100) / 100;
 }
 
+// Membaca isian "3 × 3 m", "3x3", atau "2,5 x 4" menjadi meter. Angka pertama sisi
+// mendatar (Lebar), angka kedua sisi tegak (Panjang). null bila tidak terbaca.
+export function bacaUkuranBooth(teks) {
+  const cocok = String(teks ?? '').match(
+    /^\s*(\d+(?:[.,]\d+)?)\s*m?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*m?\s*$/i
+  );
+  if (!cocok) return null;
+  const [lebar, panjang] = [cocok[1], cocok[2]].map((angka) =>
+    Number(angka.replace(',', '.'))
+  );
+  return lebar > 0 && panjang > 0 ? { lebar, panjang } : null;
+}
+
+// Harga dalam rupiah bulat. Rp0 sah menurut kontrak; null bila kosong, minus, atau
+// melebihi batas kolom int.
+export function bacaHargaBooth(teks) {
+  if (String(teks ?? '').trim() === '') return null;
+  const harga = Math.round(Number(teks));
+  return harga >= 0 && harga <= 2147483647 ? harga : null;
+}
+
 export function cekTabrakan(a, b) {
   const tol = 0.1;
   return !(
@@ -167,14 +188,16 @@ export function denahReducer(state, action) {
     case 'TAMBAH_BOOTH': {
       const idBaru = buatIdSementara();
       const offset = (state.present.length % 6) * 3;
+      const lebar = bulatkan2Desimal(batasiAngka(action.w_pct ?? 10, 2, 100));
+      const tinggi = bulatkan2Desimal(batasiAngka(action.h_pct ?? 10, 2, 100));
       const boothBaru = {
         id: idBaru,
         code: action.code || buatKodeOtomatis(state.present),
-        x_pct: bulatkan2Desimal(batasiAngka(action.x_pct ?? 10 + offset, 0, 90)),
-        y_pct: bulatkan2Desimal(batasiAngka(action.y_pct ?? 10 + offset, 0, 90)),
-        w_pct: bulatkan2Desimal(batasiAngka(action.w_pct ?? 10, 2, 100)),
-        h_pct: bulatkan2Desimal(batasiAngka(action.h_pct ?? 10, 2, 100)),
-        price: Number(action.price) || 250000,
+        x_pct: bulatkan2Desimal(batasiAngka(action.x_pct ?? 10 + offset, 0, 100 - lebar)),
+        y_pct: bulatkan2Desimal(batasiAngka(action.y_pct ?? 10 + offset, 0, 100 - tinggi)),
+        w_pct: lebar,
+        h_pct: tinggi,
+        price: bacaHargaBooth(action.price) ?? 250000,
         facilities: action.facilities || ['listrik', 'meja', '2 kursi'],
         status: 'available',
         pending_count: 0,

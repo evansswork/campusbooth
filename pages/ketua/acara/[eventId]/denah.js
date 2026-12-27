@@ -11,6 +11,8 @@ import {
   denahReducer,
   buatStateAwalDenah,
   validasiBooths,
+  bacaUkuranBooth,
+  bacaHargaBooth,
   idSementara,
 } from '../../../../components/ketua/denahReducer';
 import { dataWajib } from '@/lib/supabase/hasil';
@@ -961,6 +963,33 @@ export default function DenahPage({
       return;
     }
 
+    const ukuran = bacaUkuranBooth(ukuranBoothBawaan);
+    if (
+      !ukuran ||
+      ukuran.lebar > lebarLahanAktif ||
+      ukuran.panjang > panjangLahanAktif
+    ) {
+      setPesan(
+        buatGalat(
+          'Ukuran booth bawaan belum bisa dipakai',
+          ukuran
+            ? 'Ukuran booth bawaan lebih besar dari ukuran lahan.'
+            : 'Tulis ukuran booth bawaan seperti 3 × 3 atau 2,5 × 4.'
+        )
+      );
+      return;
+    }
+
+    if (bacaHargaBooth(hargaBawaan) === null) {
+      setPesan(
+        buatGalat(
+          'Harga bawaan belum bisa dipakai',
+          'Isi harga bawaan per booth dengan angka 0 atau lebih.'
+        )
+      );
+      return;
+    }
+
     setSedangUpload(true);
     setPesan(null);
 
@@ -991,6 +1020,18 @@ export default function DenahPage({
     } finally {
       setSedangUpload(false);
     }
+  }
+
+  // Kontrak menyimpan ukuran booth dalam persen terhadap lahan, jadi ukuran bawaan
+  // (meter) diubah dulu ke persen.
+  function handleTambahBooth() {
+    const ukuran = bacaUkuranBooth(ukuranBoothBawaan) || { lebar: 3, panjang: 3 };
+    dispatch({
+      type: 'TAMBAH_BOOTH',
+      w_pct: (ukuran.lebar / lebarLahanAktif) * 100,
+      h_pct: (ukuran.panjang / panjangLahanAktif) * 100,
+      price: bacaHargaBooth(hargaBawaan) ?? 750000,
+    });
   }
 
   async function handleSimpanUkuranLahan(e) {
@@ -1851,7 +1892,7 @@ export default function DenahPage({
 
                       <button
                         type="button"
-                        onClick={() => dispatch({ type: 'TAMBAH_BOOTH' })}
+                        onClick={handleTambahBooth}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D1C1A] border border-[#2E2C29] text-[#E6E1D8] text-xs font-medium hover:border-[#4A4640] transition"
                       >
                         <span className="text-sm leading-none">+</span>
