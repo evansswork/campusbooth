@@ -3,6 +3,13 @@ import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
+import DialogKonfirmasi from '../../../../components/ketua/DialogKonfirmasi';
+import {
+  formatRupiah,
+  formatTanggalLengkap,
+  formatTanggalPendek,
+} from '../../../../components/ketua/format';
 import { bukaFileSementara } from '../../../../components/ketua/fileSementara';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
@@ -41,31 +48,6 @@ function kategorikanStatus(status) {
   if (STATUS_DISETUJUI.includes(s)) return 'approved';
   if (STATUS_DITOLAK.includes(s)) return 'rejected';
   return 'ended'; // resigned, awaiting_refund, refunded
-}
-
-function formatRupiah(nilai) {
-  return new Intl.NumberFormat('id-ID').format(Number(nilai) || 0);
-}
-
-function formatTanggalPendek(isoString) {
-  if (!isoString) return '-';
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-  });
-}
-
-function formatTanggalLengkap(isoString) {
-  if (!isoString) return null;
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
 }
 
 export async function getServerSideProps(context) {
@@ -304,6 +286,7 @@ export default function PengajuanPage({
 
   const [sedangProses, setSedangProses] = useState(false);
   const [sedangBukaProposal, setSedangBukaProposal] = useState(false);
+  const [modalSetujui, setModalSetujui] = useState(false);
   const [modalTolak, setModalTolak] = useState(false);
   const [presetAlasan, setPresetAlasan] = useState(
     PRESET_ALASAN_TOLAK_DASAR[0].label
@@ -313,7 +296,9 @@ export default function PengajuanPage({
 
   const isDraft = String(acara.status || '').toLowerCase() === 'draft';
   const bolehKelola = member?.role === 'ketua';
-  const bisaAmbilKeputusan = bolehKelola && !isDraft;
+  // approve_application dan reject_application hanya menerima acara Terbit.
+  const isPublished = acara.status === 'published';
+  const bisaAmbilKeputusan = bolehKelola && isPublished;
 
   const hitunganTab = useMemo(() => {
     const res = { pending: 0, approved: 0, rejected: 0, ended: 0 };
@@ -386,7 +371,7 @@ export default function PengajuanPage({
   }
 
   async function handleSetujui() {
-    if (!itemTerpilih || !bisaAmbilKeputusan) return;
+    if (!itemTerpilih || !bisaAmbilKeputusan || sedangProses) return;
 
     setSedangProses(true);
     setPesan(null);
@@ -427,6 +412,7 @@ export default function PengajuanPage({
       });
 
       setDaftar(daftarBaru);
+      setModalSetujui(false);
       const sisaPending = daftarBaru.filter(
         (i) => kategorikanStatus(i.status) === 'pending'
       );
@@ -505,10 +491,12 @@ export default function PengajuanPage({
     acara.registration_closes_at ||
       acara.registration_deadline ||
       acara.registration_end ||
-      acara.start_date
+      acara.start_date,
+    null
   );
   const tanggalDraf = formatTanggalLengkap(
-    acara.updated_at || acara.created_at
+    acara.updated_at || acara.created_at,
+    null
   );
 
   const kodeBoothTerpilih =
@@ -550,6 +538,15 @@ export default function PengajuanPage({
   const namaFileProposal = pathProposalTerpilih
     ? String(pathProposalTerpilih).split('/').pop()
     : `Proposal-${String(itemTerpilih?.business_name || 'Tenant').replace(/\s+/g, '')}.pdf`;
+
+  const jumlahPesaing = itemTerpilih
+    ? (konflikBoothMap[itemTerpilih.booth_id || kodeBoothTerpilih]?.items || [])
+        .filter((i) => i.id !== itemTerpilih.id).length
+    : 0;
+  const persetujuanPertama =
+    !acara.first_approved_at &&
+    hitunganTab.approved === 0 &&
+    hitunganTab.ended === 0;
 
   const kategoriTerpilih = itemTerpilih
     ? kategorikanStatus(itemTerpilih.status)
@@ -710,7 +707,7 @@ export default function PengajuanPage({
               </div>
 
               {daftarTersaring.length === 0 ? (
-                <div className="px-6 py-14 text-center text-xs text-[#7D766D]">
+                <div className="px-6 py-14 text-center text-xs text-[#9D968C]">
                   Belum ada pengajuan pada kategori ini.
                 </div>
               ) : (
@@ -795,7 +792,7 @@ export default function PengajuanPage({
             {/* Kolom Kanan: Panel Detail Pengajuan */}
             <div className="lg:col-span-5 bg-[#191816] rounded-2xl border border-[#2B2927] p-6">
               {!itemTerpilih ? (
-                <div className="py-16 text-center text-xs text-[#7D766D]">
+                <div className="py-16 text-center text-xs text-[#9D968C]">
                   Pilih salah satu pengajuan di sebelah kiri untuk melihat detail
                   usaha dan proposalnya.
                 </div>
@@ -850,7 +847,7 @@ export default function PengajuanPage({
                     </div>
                     <div>
                       <p className="text-xs font-bold text-[#F3EFEA]">
-                        Booth {kodeBoothTerpilih} · Rp
+                        Booth {kodeBoothTerpilih} ·{' '}
                         {formatRupiah(itemTerpilih.locked_price)}
                       </p>
                       <p className="text-[11px] text-[#8C857B] mt-0.5">
@@ -913,7 +910,7 @@ export default function PengajuanPage({
                     </p>
                     {itemTerpilih.riwayat_tenant?.length > 0 ? (
                       <p className="text-[11px] text-[#82C9A5] leading-relaxed">
-                        {itemTerpilih.riwayat_tenant.length} reservasi selesai (
+                        {itemTerpilih.riwayat_tenant.length} reservasi terkonfirmasi (
                         {itemTerpilih.riwayat_tenant[0].eventName}).{' '}
                         {itemTerpilih.riwayat_tenant[0].note ||
                           'Belum dievaluasi.'}
@@ -927,11 +924,13 @@ export default function PengajuanPage({
 
                   {/* Banner Informasi Persetujuan / Penundaan Draf */}
                   {kategoriTerpilih === 'pending' &&
-                    (isDraft ? (
+                    (!isPublished ? (
                       <div className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-[#1C212E] border border-[#2C354A] text-[11px] text-[#A8B8DC] leading-relaxed">
                         <span className="text-xs shrink-0">⚠</span>
                         <span>
-                          Keputusan ditunda sampai acara terbit lagi.
+                          {isDraft
+                            ? 'Keputusan ditunda sampai acara terbit lagi.'
+                            : 'Acara sudah tidak Terbit, jadi pengajuan ini tidak bisa diputuskan lagi.'}
                         </span>
                       </div>
                     ) : (
@@ -960,8 +959,8 @@ export default function PengajuanPage({
                     <div className="grid grid-cols-2 gap-3 pt-1">
                       <button
                         type="button"
-                        onClick={handleSetujui}
-                        disabled={sedangProses || isDraft}
+                        onClick={() => setModalSetujui(true)}
+                        disabled={sedangProses || !isPublished}
                         className="py-3 px-4 rounded-xl bg-[#A3D9BE] text-[#14261D] text-xs font-bold hover:opacity-90 disabled:opacity-35 disabled:cursor-not-allowed transition"
                       >
                         {sedangProses ? 'Memproses...' : 'Setujui'}
@@ -969,14 +968,14 @@ export default function PengajuanPage({
                       <button
                         type="button"
                         onClick={() => {
-                          if (isDraft) return;
+                          if (!isPublished) return;
                           const presetAwal =
                             presetAlasanTolak[0] || PRESET_ALASAN_TOLAK_DASAR[0];
                           setPresetAlasan(presetAwal.label);
                           setAlasanTolak(presetAwal.template);
                           setModalTolak(true);
                         }}
-                        disabled={sedangProses || isDraft}
+                        disabled={sedangProses || !isPublished}
                         className="py-3 px-4 rounded-xl bg-[#381E1F] border border-[#542B2D] text-[#F2A7A7] text-xs font-bold hover:bg-[#452425] disabled:opacity-35 disabled:cursor-not-allowed transition"
                       >
                         Tolak dengan alasan
@@ -992,8 +991,13 @@ export default function PengajuanPage({
         {/* ================================================================= */}
         {/* MODAL KONFIRMASI TOLAK PROPOSAL                                   */}
         {/* ================================================================= */}
-        {modalTolak && itemTerpilih && !isDraft && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4">
+        {modalTolak && itemTerpilih && isPublished && (
+          <BingkaiDialog
+            idJudul="judul-tolak"
+            onTutup={tutupModalTolak}
+            terkunci={sedangProses}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
             <form
               onSubmit={handleTolak}
               className="bg-[#1D1B18] border border-[#332F2A] rounded-3xl max-w-md w-full p-6 md:p-7 space-y-5 text-[#F3EFEA] shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
@@ -1012,19 +1016,24 @@ export default function PengajuanPage({
               </div>
 
               <div className="space-y-2">
-                <h3 className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug">
+                <h3
+                  id="judul-tolak"
+                  className="text-2xl font-extrabold text-[#F7F4EF] tracking-tight leading-snug"
+                >
                   Tolak proposal {itemTerpilih.business_name}?
                 </h3>
                 <p className="text-xs text-[#9D968C] leading-relaxed">
-                  Alasan dikirim ke tenant lewat email dan tampil di halaman
-                  Pengajuan Saya. Booth {kodeBoothTerpilih} tetap{' '}
+                  Alasan tampil di halaman Pengajuan Saya milik tenant. Booth {kodeBoothTerpilih} tetap{' '}
                   <span className="font-bold text-[#F3EFEA]">Tersedia</span>{' '}
                   untuk tenant lain.
                 </p>
               </div>
 
               <div className="space-y-3">
-                <label className="block text-xs font-bold text-[#EAE5DC]">
+                <label
+                  htmlFor="alasan-tolak"
+                  className="block text-xs font-bold text-[#EAE5DC]"
+                >
                   Alasan penolakan
                 </label>
 
@@ -1052,6 +1061,7 @@ export default function PengajuanPage({
                 </div>
 
                 <textarea
+                  id="alasan-tolak"
                   rows={3}
                   required
                   placeholder="Tulis alasan penolakan yang jelas untuk tenant..."
@@ -1083,7 +1093,41 @@ export default function PengajuanPage({
                 </button>
               </div>
             </form>
-          </div>
+          </BingkaiDialog>
+        )}
+
+        {modalSetujui && itemTerpilih && (
+          <DialogKonfirmasi
+            judul={`Setujui ${itemTerpilih.business_name}?`}
+            isi={
+              <>
+                {jumlahPesaing > 0 && (
+                  <p className="font-semibold text-[#F0C878]">
+                    {jumlahPesaing} pengajuan lain untuk booth{' '}
+                    {kodeBoothTerpilih} akan otomatis ditolak.
+                  </p>
+                )}
+                <p>
+                  Tenant diminta membayar{' '}
+                  {formatRupiah(itemTerpilih.locked_price)} untuk booth{' '}
+                  {kodeBoothTerpilih}{' '}
+                  {itemTerpilih.is_reopened_slot
+                    ? 'dalam 2 × 24 jam, atau sampai H-1 pukul 23.59 bila itu lebih dulu.'
+                    : 'dalam 2 × 24 jam.'}
+                </p>
+                {persetujuanPertama && (
+                  <p>
+                    Ini persetujuan pertama, jadi denah akan terkunci dan acara
+                    tidak bisa dikembalikan ke Draf.
+                  </p>
+                )}
+              </>
+            }
+            labelKonfirmasi="Setujui"
+            memproses={sedangProses}
+            onBatal={() => setModalSetujui(false)}
+            onKonfirmasi={handleSetujui}
+          />
         )}
       </div>
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
