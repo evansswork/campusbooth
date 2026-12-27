@@ -13,6 +13,7 @@ import {
   formatTanggalLengkap,
   formatTanggalPendek,
 } from '../../../../components/ketua/format';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -65,26 +66,22 @@ export async function getServerSideProps(context) {
   if (errProfil) {
     console.error('[ketua/index] Gagal memuat profil:', errProfil);
   }
-  if (errAcaraSaya) {
-    console.error('[ketua/index] Gagal memuat acaraSaya:', errAcaraSaya);
-  }
+  dataWajib({ error: errAcaraSaya }, 'keanggotaan acara');
 
   const isUuid =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       eventId
     );
 
-  const queryAcara = supabase.from('events').select('*');
-  const { data: acara, error: errAcara } = isUuid
-    ? await queryAcara.eq('id', eventId).single()
-    : await queryAcara.eq('slug', eventId).single();
-
-  if (errAcara || !acara) {
-    if (errAcara) {
-      console.error('[ketua/index] Gagal memuat acara:', errAcara);
-    }
-    return { notFound: true };
-  }
+  const acara = dataWajib(
+    await supabase
+      .from('events')
+      .select('*')
+      .eq(isUuid ? 'id' : 'slug', eventId)
+      .maybeSingle(),
+    'acara'
+  );
+  if (!acara) return { notFound: true };
 
   const member =
     (acaraSaya || []).find((m) => m.events?.id === acara.id) || null;
@@ -170,15 +167,9 @@ export async function getServerSideProps(context) {
       .eq('event_id', acara.id),
   ]);
 
-  if (errBooth) {
-    console.error('[ketua/index] Gagal memuat booths:', errBooth);
-  }
-  if (errPengajuan) {
-    console.error('[ketua/index] Gagal memuat applications:', errPengajuan);
-  }
-  if (errStatusPublik) {
-    console.error('[ketua/index] Gagal memuat public_booth_status:', errStatusPublik);
-  }
+  dataWajib({ error: errBooth }, 'booth');
+  dataWajib({ error: errPengajuan }, 'pengajuan');
+  dataWajib({ error: errStatusPublik }, 'status booth');
 
   const confirmedAppIds = (daftarPengajuan || [])
     .filter((a) => a.status === 'confirmed')

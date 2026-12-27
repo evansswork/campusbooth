@@ -11,6 +11,7 @@ import {
   formatTanggalPendek,
 } from '../../../../components/ketua/format';
 import { bukaFileSementara } from '../../../../components/ketua/fileSementara';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET } from '@/lib/storage';
@@ -76,25 +77,21 @@ export async function getServerSideProps(context) {
   if (errProfil) {
     console.error('[pengajuan] Gagal memuat profil ketua:', errProfil);
   }
-  if (errAcaraSaya) {
-    console.error('[pengajuan] Gagal memuat daftar acara saya:', errAcaraSaya);
-  }
+  dataWajib({ error: errAcaraSaya }, 'keanggotaan acara');
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
   );
 
-  const queryAcara = supabase.from('events').select('*');
-  const { data: acara, error: errAcara } = isUuid
-    ? await queryAcara.eq('id', eventId).single()
-    : await queryAcara.eq('slug', eventId).single();
-
-  if (errAcara || !acara) {
-    if (errAcara) {
-      console.error('[pengajuan] Gagal memuat acara:', errAcara);
-    }
-    return { notFound: true };
-  }
+  const acara = dataWajib(
+    await supabase
+      .from('events')
+      .select('*')
+      .eq(isUuid ? 'id' : 'slug', eventId)
+      .maybeSingle(),
+    'acara'
+  );
+  if (!acara) return { notFound: true };
 
   const member =
     (acaraSaya || []).find((m) => m.events?.id === acara.id) || null;
@@ -134,9 +131,7 @@ export async function getServerSideProps(context) {
     .eq('event_id', acara.id)
     .order('created_at', { ascending: true });
 
-  if (errPengajuan) {
-    console.error('[pengajuan] Gagal memuat daftar pengajuan:', errPengajuan);
-  }
+  dataWajib({ error: errPengajuan }, 'daftar pengajuan');
 
   const pengajuanAktif = (daftarPengajuan || []).filter(
     (p) => !['cancelled', 'withdrawn'].includes(String(p.status || '').toLowerCase())
@@ -174,9 +169,7 @@ export async function getServerSideProps(context) {
     if (errProfilVendors) {
       console.error('[pengajuan] Gagal memuat profil tenant:', errProfilVendors);
     }
-    if (errRiwayatLain) {
-      console.error('[pengajuan] Gagal memuat riwayat tenant:', errRiwayatLain);
-    }
+    dataWajib({ error: errRiwayatLain }, 'riwayat tenant');
 
     (profilVendors || []).forEach((pv) => {
       mapProfilVendor[pv.id] = pv;
@@ -203,9 +196,7 @@ export async function getServerSideProps(context) {
     const { data: reviewFlags, error: errReviewFlags } = await supabase.rpc('tenant_review_flags', {
       p_event_id: acara.id,
     });
-    if (errReviewFlags) {
-      console.error('[pengajuan] Gagal memuat tenant_review_flags:', errReviewFlags);
-    }
+    dataWajib({ error: errReviewFlags }, 'penanda tinjauan tenant');
     (reviewFlags || []).forEach((flag) => {
       mapReviewFlags[flag.tenant_id] = {
         needs_review: Boolean(flag.needs_review),

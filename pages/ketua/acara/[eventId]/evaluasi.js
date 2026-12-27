@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
@@ -54,25 +55,21 @@ export async function getServerSideProps(context) {
   if (errProfil) {
     console.error('[evaluasi] Gagal memuat profil:', errProfil);
   }
-  if (errAcaraSaya) {
-    console.error('[evaluasi] Gagal memuat acaraSaya:', errAcaraSaya);
-  }
+  dataWajib({ error: errAcaraSaya }, 'keanggotaan acara');
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
   );
 
-  const queryAcara = supabase.from('events').select('*');
-  const { data: acara, error: errAcara } = isUuid
-    ? await queryAcara.eq('id', eventId).single()
-    : await queryAcara.eq('slug', eventId).single();
-
-  if (errAcara || !acara) {
-    if (errAcara) {
-      console.error('[evaluasi] Gagal memuat acara:', errAcara);
-    }
-    return { notFound: true };
-  }
+  const acara = dataWajib(
+    await supabase
+      .from('events')
+      .select('*')
+      .eq(isUuid ? 'id' : 'slug', eventId)
+      .maybeSingle(),
+    'acara'
+  );
+  if (!acara) return { notFound: true };
 
   const member =
     (acaraSaya || []).find((m) => m.events?.id === acara.id) || null;
@@ -136,12 +133,12 @@ export async function getServerSideProps(context) {
       .maybeSingle(),
   ]);
 
-  if (errBooth) console.error('[evaluasi] Gagal memuat booths:', errBooth);
-  if (errPengajuan) console.error('[evaluasi] Gagal memuat applications:', errPengajuan);
-  if (errFeedback) console.error('[evaluasi] Gagal memuat event_feedback:', errFeedback);
-  if (errPembatasan) console.error('[evaluasi] Gagal memuat event_restrictions:', errPembatasan);
+  dataWajib({ error: errBooth }, 'booth');
+  dataWajib({ error: errPengajuan }, 'daftar tenant');
+  dataWajib({ error: errFeedback }, 'feedback');
+  dataWajib({ error: errPembatasan }, 'pembatasan tenant');
   if (errRingkasan) console.error('[evaluasi] Gagal memuat event_feedback_summary:', errRingkasan);
-  if (errLaporan) console.error('[evaluasi] Gagal memuat cross_event_reports:', errLaporan);
+  dataWajib({ error: errLaporan }, 'laporan tenant');
 
   const apps = daftarPengajuan || [];
   const appIds = apps.map((a) => a.id).filter(Boolean);
@@ -154,9 +151,7 @@ export async function getServerSideProps(context) {
           .in('application_id', appIds)
       : { data: [], error: null };
 
-  if (errEvaluasi) {
-    console.error('[evaluasi] Gagal memuat tenant_evaluations:', errEvaluasi);
-  }
+  dataWajib({ error: errEvaluasi }, 'evaluasi tenant');
 
   const tenantIds = Array.from(
     new Set(apps.map((a) => a.tenant_id).filter(Boolean))

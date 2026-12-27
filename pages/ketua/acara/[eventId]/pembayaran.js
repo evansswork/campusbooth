@@ -15,6 +15,7 @@ import {
 } from '../../../../components/ketua/format';
 import { bukaFileSementara } from '../../../../components/ketua/fileSementara';
 import { dariInputWib, keInputWib } from '../../../../components/ketua/waktuWib';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET, PATH, cekFile, linkSementara } from '@/lib/storage';
@@ -81,25 +82,21 @@ export async function getServerSideProps(context) {
   if (errProfil) {
     console.error('[pembayaran] Gagal memuat profil:', errProfil);
   }
-  if (errAcaraSaya) {
-    console.error('[pembayaran] Gagal memuat acaraSaya:', errAcaraSaya);
-  }
+  dataWajib({ error: errAcaraSaya }, 'keanggotaan acara');
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
   );
 
-  const queryAcara = supabase.from('events').select('*');
-  const { data: acara, error: errAcara } = isUuid
-    ? await queryAcara.eq('id', eventId).single()
-    : await queryAcara.eq('slug', eventId).single();
-
-  if (errAcara || !acara) {
-    if (errAcara) {
-      console.error('[pembayaran] Gagal memuat acara:', errAcara);
-    }
-    return { notFound: true };
-  }
+  const acara = dataWajib(
+    await supabase
+      .from('events')
+      .select('*')
+      .eq(isUuid ? 'id' : 'slug', eventId)
+      .maybeSingle(),
+    'acara'
+  );
+  if (!acara) return { notFound: true };
 
   const member =
     (acaraSaya || []).find((m) => m.events?.id === acara.id) || null;
@@ -174,9 +171,7 @@ export async function getServerSideProps(context) {
     ])
     .order('created_at', { ascending: true });
 
-  if (errPengajuan) {
-    console.error('[pembayaran] Gagal memuat daftar pengajuan:', errPengajuan);
-  }
+  dataWajib({ error: errPengajuan }, 'daftar pembayaran');
 
   const pengajuanLengkap = (daftarPengajuan || []).map((item) => {
     const proofs = [...(item.payment_proofs || [])].sort(

@@ -13,6 +13,7 @@ import {
   validasiBooths,
   idSementara,
 } from '../../../../components/ketua/denahReducer';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET, PATH, linkPublik, cekFile } from '@/lib/storage';
@@ -51,26 +52,22 @@ export async function getServerSideProps(context) {
   if (errProfil) {
     console.error('[denah] Gagal memuat profil:', errProfil);
   }
-  if (errAcaraSaya) {
-    console.error('[denah] Gagal memuat acaraSaya:', errAcaraSaya);
-  }
+  dataWajib({ error: errAcaraSaya }, 'keanggotaan acara');
 
   const isUuid =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       eventId
     );
 
-  const queryAcara = supabase.from('events').select('*');
-  const { data: acara, error: errAcara } = isUuid
-    ? await queryAcara.eq('id', eventId).single()
-    : await queryAcara.eq('slug', eventId).single();
-
-  if (errAcara || !acara) {
-    if (errAcara) {
-      console.error('[denah] Gagal memuat acara:', errAcara);
-    }
-    return { notFound: true };
-  }
+  const acara = dataWajib(
+    await supabase
+      .from('events')
+      .select('*')
+      .eq(isUuid ? 'id' : 'slug', eventId)
+      .maybeSingle(),
+    'acara'
+  );
+  if (!acara) return { notFound: true };
 
   const member =
     (acaraSaya || []).find((m) => m.events?.id === acara.id) || null;
@@ -124,9 +121,7 @@ export async function getServerSideProps(context) {
         .eq('event_id', acara.id),
     ]);
 
-  if (errBooths) {
-    console.error('[denah] Gagal memuat booths:', errBooths);
-  }
+  dataWajib({ error: errBooths }, 'booth');
   if (errPengajuan) {
     console.error('[denah] Gagal memuat pengajuan:', errPengajuan);
   }
@@ -137,7 +132,7 @@ export async function getServerSideProps(context) {
     console.error('[denah] Gagal memuat public_booth_status:', errStatusPublik);
   }
 
-  const galatStatusBooth = Boolean(errPengajuan || errKunci);
+  const galatStatusBooth = Boolean(errPengajuan || errKunci || errStatusPublik);
 
   const kunciPerBooth = new Map(
     (kunciBooth || []).map((k) => [k.booth_id, k])
@@ -540,7 +535,17 @@ export default function DenahPage({
   const jumlahDiajukan = state.present.filter(
     (b) => !b.is_booked && (b.pending_count || 0) > 0
   ).length;
-  const jumlahTerisi = state.present.filter((b) => b.is_booked).length;
+  // is_booked berarti booth tidak bisa diajukan lagi, apa pun sebabnya. Pembagiannya
+  // mengikuti status view publik: Terisi, Dipesan, dan Ditutup.
+  const boothTidakTersedia = state.present.filter((b) => b.is_booked);
+  const jumlahTerisi = boothTidakTersedia.filter(
+    (b) => b.tenant_info?.status === 'confirmed'
+  ).length;
+  const jumlahDitutup = boothTidakTersedia.filter(
+    (b) => b.tenant_info?.status === 'closed'
+  ).length;
+  const jumlahDipesan =
+    boothTidakTersedia.length - jumlahTerisi - jumlahDitutup;
 
   // Sama seperti save_map: hanya saat Draf dan sebelum persetujuan pertama.
   let alasanLahanTerkunci = '';
@@ -1587,7 +1592,10 @@ export default function DenahPage({
                       </span>
                       <span className="inline-flex items-center gap-1.5 text-[#E5D5BC]">
                         <span className="w-2.5 h-2.5 rounded-sm bg-[#4A3823] border border-[#C9A97A]" />
-                        <span>Terisi tenant ({jumlahTerisi})</span>
+                        <span>
+                          Terisi ({jumlahTerisi}) · Dipesan ({jumlahDipesan}) ·
+                          Ditutup ({jumlahDitutup})
+                        </span>
                       </span>
                     </div>
                   </div>

@@ -13,6 +13,7 @@ import {
   dariInputWib,
   keInputWib,
 } from '../../../../components/ketua/waktuWib';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET, PATH, cekFile } from '@/lib/storage';
@@ -50,25 +51,21 @@ export async function getServerSideProps(context) {
   if (errProfil) {
     console.error('[acara-kontak] Gagal memuat profil:', errProfil);
   }
-  if (errAcaraSaya) {
-    console.error('[acara-kontak] Gagal memuat acaraSaya:', errAcaraSaya);
-  }
+  dataWajib({ error: errAcaraSaya }, 'keanggotaan acara');
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     eventId
   );
 
-  const queryAcara = supabase.from('events').select('*');
-  const { data: acara, error: errAcara } = isUuid
-    ? await queryAcara.eq('id', eventId).single()
-    : await queryAcara.eq('slug', eventId).single();
-
-  if (errAcara || !acara) {
-    if (errAcara) {
-      console.error('[acara-kontak] Gagal memuat acara:', errAcara);
-    }
-    return { notFound: true };
-  }
+  const acara = dataWajib(
+    await supabase
+      .from('events')
+      .select('*')
+      .eq(isUuid ? 'id' : 'slug', eventId)
+      .maybeSingle(),
+    'acara'
+  );
+  if (!acara) return { notFound: true };
 
   const member =
     (acaraSaya || []).find((m) => m.events?.id === acara.id) || null;
@@ -97,9 +94,7 @@ export async function getServerSideProps(context) {
     .select('id, status, price_snapshot, amount')
     .eq('event_id', acara.id);
 
-  if (errPengajuan) {
-    console.error('[acara-kontak] Gagal memuat pengajuan:', errPengajuan);
-  }
+  dataWajib({ error: errPengajuan }, 'pengajuan');
 
   const apps = daftarPengajuan || [];
 
@@ -123,6 +118,9 @@ export async function getServerSideProps(context) {
     ),
     menungguReviewBayarCount: apps.filter((p) =>
       statusMenungguReviewBayar.includes(String(p.status || '').toLowerCase())
+    ).length,
+    menungguReviewCount: apps.filter(
+      (p) => String(p.status || '').toLowerCase() === 'submitted'
     ).length,
     menungguBayarCount: apps.filter(
       (p) => String(p.status || '').toLowerCase() === 'awaiting_payment'
@@ -156,6 +154,7 @@ export default function AcaraKontakPage({
     terkonfirmasiCount: 0,
     totalRefund: 0,
     menungguReviewBayarCount: 0,
+    menungguReviewCount: 0,
     menungguBayarCount: 0,
     sedangDiverifikasiCount: 0,
   },
@@ -207,14 +206,16 @@ export default function AcaraKontakPage({
   const denahTerkunci = jumlahDisetujui > 0 || Boolean(acara.first_approved_at);
   const tanggalTerkunci = Boolean(acara.first_approved_at);
 
-  // Setelah acara Selesai, pembayaran tidak bisa diverifikasi atau ditolak lagi.
-  const pembayaranBelumTuntas = [
+  // Setelah acara Selesai, pengajuan dan pembayaran tidak bisa diputuskan lagi.
+  const pengajuanBelumTuntas = [
+    ringkasanBatal.menungguReviewCount > 0 &&
+      `${ringkasanBatal.menungguReviewCount} pengajuan menunggu review`,
     ringkasanBatal.menungguBayarCount > 0 &&
       `${ringkasanBatal.menungguBayarCount} pengajuan menunggu pembayaran`,
     ringkasanBatal.sedangDiverifikasiCount > 0 &&
       `${ringkasanBatal.sedangDiverifikasiCount} bukti transfer menunggu verifikasi`,
   ].filter(Boolean);
-  const belumBisaSelesai = pembayaranBelumTuntas.length > 0;
+  const belumBisaSelesai = pengajuanBelumTuntas.length > 0;
   const tanggalTerbit = formatTanggalLengkap(
     acara.first_published_at || acara.created_at,
     null
@@ -1012,8 +1013,8 @@ export default function AcaraKontakPage({
                     {!isCompleted && belumBisaSelesai && (
                       <p className="text-[11px] text-[#E8C587] leading-relaxed">
                         Belum bisa ditandai Selesai: masih ada{' '}
-                        {pembayaranBelumTuntas.join(' dan ')}. Tuntaskan dulu di
-                        halaman Pembayaran.
+                        {pengajuanBelumTuntas.join(', ')}. Tuntaskan dulu di
+                        halaman Pengajuan dan Pembayaran.
                       </p>
                     )}
 

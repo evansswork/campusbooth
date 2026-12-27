@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
+import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { Ikon, Logo } from '../../../components/ketua/Icon';
@@ -103,9 +104,7 @@ export async function getServerSideProps(context) {
   if (errProfil) {
     console.error('[ketua/acara] Gagal memuat profil:', errProfil);
   }
-  if (errAnggota) {
-    console.error('[ketua/acara] Gagal memuat event_members:', errAnggota);
-  }
+  dataWajib({ error: errAnggota }, 'keanggotaan acara');
 
   if (errAkun) {
     console.error('[ketua/acara] Gagal memuat akun:', errAkun);
@@ -125,9 +124,7 @@ export async function getServerSideProps(context) {
       )
       .in('id', eventIds);
 
-    if (errEvents) {
-      console.error('[ketua/acara] Gagal memuat events:', errEvents);
-    }
+    dataWajib({ error: errEvents }, 'daftar acara');
 
     (daftarEvents || []).forEach((ev) => {
       eventsMap.set(ev.id, ev);
