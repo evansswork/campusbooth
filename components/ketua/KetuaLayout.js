@@ -2,39 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { Ikon, Logo } from './Icon';
+import { formatRentangTanggal } from './format';
 import { createClient } from '@/lib/supabase/component';
-
-function formatRentangTanggalAcara(startStr, endStr) {
-  if (!startStr) return 'jadwal belum diatur';
-  const parseDate = (val) =>
-    typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)
-      ? new Date(`${val}T00:00:00`)
-      : new Date(val);
-
-  const s = parseDate(startStr);
-  const e = endStr ? parseDate(endStr) : s;
-  if (Number.isNaN(s.getTime())) return 'jadwal belum diatur';
-
-  const bulanS = s.toLocaleDateString('id-ID', { month: 'short' });
-  const bulanE = e.toLocaleDateString('id-ID', { month: 'short' });
-  const tahunE = e.getFullYear();
-
-  if (
-    s.getDate() === e.getDate() &&
-    s.getMonth() === e.getMonth() &&
-    s.getFullYear() === e.getFullYear()
-  ) {
-    return `${s.getDate()} ${bulanS} ${tahunE}`;
-  }
-  if (bulanS === bulanE && s.getFullYear() === e.getFullYear()) {
-    return `${s.getDate()}–${e.getDate()} ${bulanE} ${tahunE}`;
-  }
-  return `${s.getDate()} ${bulanS} – ${e.getDate()} ${bulanE} ${tahunE}`;
-}
 
 function getLabelSubInfoAcara(item) {
   const ev = item.events || {};
-  const rentang = formatRentangTanggalAcara(ev.start_date, ev.end_date);
+  const rentang = formatRentangTanggal(
+    ev.start_date,
+    ev.end_date,
+    'jadwal belum diatur'
+  );
 
   if (item.role === 'ketua') {
     const labelStatus =
@@ -441,7 +418,7 @@ export default function KetuaLayout({
                   </Link>
                 </div>
 
-                <p className="px-2 pb-0.5 text-[10px] text-[#7D766D] leading-relaxed">
+                <p className="px-2 pb-0.5 text-[10px] text-[#9D968C] leading-relaxed">
                   Peran berlaku per acara. Di acara tempatmu jadi Ketua atau
                   panitia, tombol Ajukan booth nonaktif.
                 </p>
