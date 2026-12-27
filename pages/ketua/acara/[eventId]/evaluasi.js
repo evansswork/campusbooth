@@ -5,13 +5,9 @@ import { buatGalat } from '../../../../components/ketua/pesanGalat';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 
-function formatAngka(nilai) {
-  return new Intl.NumberFormat('id-ID').format(Number(nilai) || 0);
-}
-
 function formatSkorDesimal(nilai) {
   if (nilai === null || nilai === undefined || Number.isNaN(Number(nilai))) {
-    return '0,0';
+    return '-';
   }
   return Number(nilai).toFixed(1).replace('.', ',');
 }
@@ -31,10 +27,6 @@ function ekstrakBarisBooth(kode) {
     .match(/^([A-Z]+)/);
   return match ? match[1] : 'LAINNYA';
 }
-
-// Kolom events.visitor_count belum ada di database, jadi kartunya disembunyikan
-// dulu. Ubah ke true setelah kolomnya tersedia.
-const TAMPILKAN_PENGUNJUNG = false;
 
 export async function getServerSideProps(context) {
   const auth = await requireUser(context);
@@ -103,13 +95,15 @@ export async function getServerSideProps(context) {
     };
   }
 
-  // Ambil semua booth di acara ini (agar denah lengkap terlihat) & pengajuan terkonfirmasi
+  // Ambil semua booth di acara ini (agar denah lengkap terlihat) & tenant yang bisa
+  // dievaluasi: Terkonfirmasi dan Mengundurkan Diri (sesuai save_evaluation).
   const [
     { data: semuaBooth, error: errBooth },
     { data: daftarPengajuan, error: errPengajuan },
     { data: daftarFeedback, error: errFeedback },
     { data: daftarPembatasan, error: errPembatasan },
     { data: daftarLaporan, error: errLaporan },
+    { data: ringkasanServer, error: errRingkasan },
   ] = await Promise.all([
     supabase
       .from('booths')
@@ -132,17 +126,21 @@ export async function getServerSideProps(context) {
       `
       )
       .eq('event_id', acara.id)
-      .in('status', ['confirmed'])
+      .in('status', ['confirmed', 'resigned'])
       .order('created_at', { ascending: true }),
     supabase.from('event_feedback').select('*').eq('event_id', acara.id),
     supabase.from('event_restrictions').select('*').eq('event_id', acara.id),
     supabase.from('cross_event_reports').select('*').eq('source_event_id', acara.id),
+    supabase
+      .rpc('event_feedback_summary', { p_event_id: acara.id })
+      .maybeSingle(),
   ]);
 
   if (errBooth) console.error('[evaluasi] Gagal memuat booths:', errBooth);
   if (errPengajuan) console.error('[evaluasi] Gagal memuat applications:', errPengajuan);
   if (errFeedback) console.error('[evaluasi] Gagal memuat event_feedback:', errFeedback);
   if (errPembatasan) console.error('[evaluasi] Gagal memuat event_restrictions:', errPembatasan);
+  if (errRingkasan) console.error('[evaluasi] Gagal memuat event_feedback_summary:', errRingkasan);
   if (errLaporan) console.error('[evaluasi] Gagal memuat cross_event_reports:', errLaporan);
 
   const apps = daftarPengajuan || [];
@@ -165,12 +163,13 @@ export async function getServerSideProps(context) {
   );
 
   let mapProfil = new Map();
-  let mapRiwayatBazar = new Map();
+  // Hanya acara yang boleh dibaca Ketua ini. null berarti gagal dimuat.
+  let mapIkutBazar = null;
 
   if (tenantIds.length > 0) {
     const [
       { data: profilTenants, error: errProfilTenants },
-      { data: riwayatSemua, error: errRiwayatSemua },
+      { data: riwayatTenant, error: errRiwayat },
     ] = await Promise.all([
       supabase
         .from('profiles')
@@ -178,25 +177,24 @@ export async function getServerSideProps(context) {
         .in('id', tenantIds),
       supabase
         .from('applications')
-        .select('id, tenant_id, status')
+        .select('tenant_id')
         .in('tenant_id', tenantIds)
-        .in('status', ['confirmed']),
+        .eq('status', 'confirmed'),
     ]);
 
     if (errProfilTenants) {
       console.error('[evaluasi] Gagal memuat profil tenant:', errProfilTenants);
     }
-    if (errRiwayatSemua) {
-      console.error('[evaluasi] Gagal memuat riwayat tenant:', errRiwayatSemua);
+    if (errRiwayat) {
+      console.error('[evaluasi] Gagal memuat riwayat tenant:', errRiwayat);
+    } else {
+      mapIkutBazar = new Map();
+      (riwayatTenant || []).forEach((r) => {
+        mapIkutBazar.set(r.tenant_id, (mapIkutBazar.get(r.tenant_id) || 0) + 1);
+      });
     }
 
     (profilTenants || []).forEach((pt) => mapProfil.set(pt.id, pt));
-
-    (riwayatSemua || []).forEach((r) => {
-      const uid = r.tenant_id;
-      if (!uid) return;
-      mapRiwayatBazar.set(uid, (mapRiwayatBazar.get(uid) || 0) + 1);
-    });
   }
 
   const mapFeedback = new Map(
@@ -266,13 +264,14 @@ export async function getServerSideProps(context) {
       tenant_id: uid,
       booth_code: app.booths?.code || app.booth_code || '-',
       booth_size: ukuranBooth,
+      status: app.status,
       business_name: app.business_name || app.brand_name || 'Tenant',
       owner_name:
         app.owner_name ||
         app.applicant_name ||
         profilPemilik.full_name ||
         'Pemilik Usaha',
-      participation_count: (uid && mapRiwayatBazar.get(uid)) || 1,
+      participation_count: mapIkutBazar ? mapIkutBazar.get(uid) || 0 : null,
       is_evaluated: sudahDinilai,
       has_feedback:
         crowdRating !== null ||
@@ -284,10 +283,12 @@ export async function getServerSideProps(context) {
       management_rating:
         managementRating !== null ? Number(managementRating) : null,
       suggestion,
-      attendance: ev.attendance || 'hadir',
+      attendance:
+        ev.attendance || (app.status === 'resigned' ? 'tidak_hadir' : 'hadir'),
       cleanliness: ev.cleanliness || 'baik',
       compliance: ev.compliance || 'baik',
       incident_note: ev.incident || '',
+      follow_up: ev.follow_up || '',
       restrict_future: Boolean(pembatasan),
       was_restricted: Boolean(pembatasan),
       restrict_reason: pembatasan?.reason || '',
@@ -297,8 +298,15 @@ export async function getServerSideProps(context) {
   });
 
   // Gabungkan daftar booth dari tabel booths dengan status pengajuan terkonfirmasi
+  // Booth yang ditinggal mundur bisa dipakai tenant lain, jadi yang Terkonfirmasi
+  // ditaruh terakhir supaya menang di denah.
   const mapAppByBoothCode = new Map(
-    items.map((item) => [String(item.booth_code).toUpperCase(), item])
+    [...items]
+      .sort(
+        (a, b) =>
+          Number(a.status === 'confirmed') - Number(b.status === 'confirmed')
+      )
+      .map((item) => [String(item.booth_code).toUpperCase(), item])
   );
 
   const denahBooths =
@@ -338,32 +346,26 @@ export async function getServerSideProps(context) {
       member,
       profil: profil || { full_name: 'Ketua', email: claims.email || '' },
       itemsAwal: items,
+      ringkasanFeedback: ringkasanServer || null,
       denahBooths,
     },
   };
 }
 
 export default function SetelahAcaraPage({
-  acara: acaraAwal,
+  acara,
   acaraSaya,
   member,
   profil,
   itemsAwal = [],
+  ringkasanFeedback = null,
   denahBooths = [],
 }) {
-  const [acara, setAcara] = useState(acaraAwal);
   const [items, setItems] = useState(itemsAwal);
   const [modeTampilan, setModeTampilan] = useState('denah'); // 'denah' | 'daftar'
   const [selectedAppId, setSelectedAppId] = useState(
     itemsAwal[0]?.application_id || null
   );
-
-  // State edit jumlah pengunjung (untuk mode daftar)
-  const [editPengunjung, setEditPengunjung] = useState(false);
-  const [inputPengunjung, setInputPengunjung] = useState(
-    String(acaraAwal.visitor_count ?? acaraAwal.total_visitors ?? 0)
-  );
-  const [simpanPengunjung, setSimpanPengunjung] = useState(false);
 
   const [sedangSimpanEval, setSedangSimpanEval] = useState(false);
   const [pesan, setPesan] = useState(null);
@@ -381,35 +383,24 @@ export default function SetelahAcaraPage({
   const ringkasan = useMemo(() => {
     const totalBooth = items.length;
     const dinilaiCount = items.filter((i) => i.is_evaluated).length;
-    const denganFeedback = items.filter((i) => i.has_feedback);
-
-    const avg = (arr) => {
-      const valid = arr.filter((v) => v !== null && !Number.isNaN(v));
-      if (valid.length === 0) return 0;
-      return valid.reduce((a, b) => a + b, 0) / valid.length;
-    };
-
-    const skorTerpilih = itemTerpilih
-      ? avg([
-          itemTerpilih.crowd_rating,
-          itemTerpilih.facility_rating,
-          itemTerpilih.management_rating,
-        ])
-      : 0;
+    const nilaiTerpilih = [
+      itemTerpilih?.crowd_rating,
+      itemTerpilih?.facility_rating,
+      itemTerpilih?.management_rating,
+    ].filter((v) => typeof v === 'number');
+    const skorTerpilih =
+      nilaiTerpilih.length > 0
+        ? nilaiTerpilih.reduce((a, b) => a + b, 0) / nilaiTerpilih.length
+        : 0;
 
     return {
       totalBooth,
       dinilaiCount,
       persenDinilai:
         totalBooth > 0 ? Math.round((dinilaiCount / totalBooth) * 100) : 0,
-      responCount: denganFeedback.length,
-      avgCrowd: avg(items.map((i) => i.crowd_rating)),
-      avgFacility: avg(items.map((i) => i.facility_rating)),
-      avgManagement: avg(items.map((i) => i.management_rating)),
-      visitors: Number(acara.visitor_count ?? acara.total_visitors ?? 0),
       skorTerpilih,
     };
-  }, [items, itemTerpilih, acara.visitor_count, acara.total_visitors]);
+  }, [items, itemTerpilih]);
 
   // Kelompokkan booth per baris huruf (A, B, C, dst.) untuk tampilan denah
   const barisDenah = useMemo(() => {
@@ -455,38 +446,6 @@ export default function SetelahAcaraPage({
     setPesan(null);
   }
 
-  async function handleSimpanPengunjung(e) {
-    e.preventDefault();
-    if (!bolehKelola) return;
-
-    setSimpanPengunjung(true);
-    setPesan(null);
-
-    try {
-      const supabase = createClient();
-      const jumlahBaru = Math.max(0, parseInt(inputPengunjung, 10) || 0);
-
-      const { data, error } = await supabase
-        .from('events')
-        .update({ visitor_count: jumlahBaru })
-        .eq('id', acara.id)
-        .select('*')
-        .single();
-
-      if (error) throw error;
-      if (data) setAcara(data);
-      setEditPengunjung(false);
-      setPesan({
-        jenis: 'sukses',
-        teks: 'Jumlah pengunjung berhasil diperbarui.',
-      });
-    } catch (err) {
-      setPesan(buatGalat('Jumlah pengunjung gagal disimpan', err));
-    } finally {
-      setSimpanPengunjung(false);
-    }
-  }
-
   async function handleSimpanEvaluasi(e) {
     e.preventDefault();
     if (!itemTerpilih || !bolehKelola) return;
@@ -504,19 +463,25 @@ export default function SetelahAcaraPage({
       return;
     }
 
-    const alasanLaporan = String(
+    const tindakLanjut = String(itemTerpilih.follow_up || '').trim();
+    const alasanUtama = String(
       itemTerpilih.incident_note || itemTerpilih.restrict_reason || ''
     ).trim();
+    const alasanLaporan = tindakLanjut
+      ? `${alasanUtama}\nTindak lanjut: ${tindakLanjut}`
+      : alasanUtama;
 
     if (
       itemTerpilih.report_superadmin &&
       !itemTerpilih.was_reported &&
-      alasanLaporan.length < 10
+      (alasanUtama.length < 10 || alasanLaporan.length > 1000)
     ) {
       setPesan(
         buatGalat(
           'Laporan belum bisa dikirim',
-          'Untuk melaporkan ke Superadmin, isi catatan insiden atau alasan pembatasan minimal 10 karakter.'
+          alasanUtama.length < 10
+            ? 'Untuk melaporkan ke Superadmin, isi catatan insiden atau alasan pembatasan minimal 10 karakter.'
+            : 'Catatan insiden dan tindak lanjut untuk laporan maksimal 1.000 karakter.'
         )
       );
       return;
@@ -530,6 +495,7 @@ export default function SetelahAcaraPage({
       cleanliness: itemTerpilih.cleanliness,
       compliance: itemTerpilih.compliance,
       incident_note: String(itemTerpilih.incident_note || '').trim(),
+      follow_up: tindakLanjut,
       restrict_future: Boolean(itemTerpilih.restrict_future),
       restrict_reason: itemTerpilih.restrict_future
         ? String(itemTerpilih.restrict_reason || '').trim()
@@ -550,7 +516,7 @@ export default function SetelahAcaraPage({
         p_cleanliness: payloadEval.cleanliness,
         p_compliance: payloadEval.compliance,
         p_incident: payloadEval.incident_note || null,
-        p_follow_up: null,
+        p_follow_up: payloadEval.follow_up || null,
       });
 
       if (errEval) throw errEval;
@@ -749,86 +715,41 @@ export default function SetelahAcaraPage({
 
           {/* Kartu Ringkasan Metrik (Muncul saat Mode Daftar) */}
           {modeTampilan === 'daftar' && (
-            <div className={`grid grid-cols-2 gap-4 ${
-                TAMPILKAN_PENGUNJUNG
-                  ? 'sm:grid-cols-3 lg:grid-cols-5'
-                  : 'lg:grid-cols-4'
-              }`}>
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2">
                 <p className="text-xs text-[#9D968C]">Respons feedback</p>
                 <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
-                  {ringkasan.responCount} / {ringkasan.totalBooth}
+                  {ringkasanFeedback
+                    ? `${ringkasanFeedback.responses} / ${ringkasanFeedback.confirmed_tenants}`
+                    : '-'}
                 </p>
-                <p className="text-[11px] text-[#7D766D]">booth terkonfirmasi</p>
+                <p className="text-[11px] text-[#9D968C]">booth terkonfirmasi</p>
               </div>
 
               <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2">
                 <p className="text-xs text-[#9D968C]">Keramaian</p>
                 <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
-                  {formatSkorDesimal(ringkasan.avgCrowd)} / 5
+                  {formatSkorDesimal(ringkasanFeedback?.avg_crowd)} / 5
                 </p>
-                <p className="text-[11px] text-[#7D766D]">rata-rata</p>
+                <p className="text-[11px] text-[#9D968C]">rata-rata</p>
               </div>
 
               <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2">
                 <p className="text-xs text-[#9D968C]">Lokasi &amp; fasilitas</p>
                 <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
-                  {formatSkorDesimal(ringkasan.avgFacility)} / 5
+                  {formatSkorDesimal(ringkasanFeedback?.avg_location)} / 5
                 </p>
-                <p className="text-[11px] text-[#7D766D]">rata-rata</p>
+                <p className="text-[11px] text-[#9D968C]">rata-rata</p>
               </div>
 
               <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2">
                 <p className="text-xs text-[#9D968C]">Pengelolaan acara</p>
                 <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
-                  {formatSkorDesimal(ringkasan.avgManagement)} / 5
+                  {formatSkorDesimal(ringkasanFeedback?.avg_management)} / 5
                 </p>
-                <p className="text-[11px] text-[#7D766D]">rata-rata</p>
+                <p className="text-[11px] text-[#9D968C]">rata-rata</p>
               </div>
 
-              {TAMPILKAN_PENGUNJUNG && (
-                <div className="bg-[#181715] rounded-2xl border border-[#2A2825] p-5 space-y-2 col-span-2 sm:col-span-1">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs text-[#9D968C]">Pengunjung</p>
-                    {!editPengunjung && bolehKelola && (
-                      <button
-                        type="button"
-                        onClick={() => setEditPengunjung(true)}
-                        className="text-[10px] text-[#E5D5BC] hover:underline"
-                      >
-                        Ubah
-                      </button>
-                    )}
-                  </div>
-
-                  {editPengunjung ? (
-                    <form
-                      onSubmit={handleSimpanPengunjung}
-                      className="flex items-center gap-1.5 pt-1"
-                    >
-                      <input
-                        type="number"
-                        min="0"
-                        value={inputPengunjung}
-                        onChange={(e) => setInputPengunjung(e.target.value)}
-                        className="w-full px-2.5 py-1 rounded-lg bg-[#1C1B19] border border-[#38342F] text-sm font-bold text-[#F7F4EF] focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={simpanPengunjung}
-                        className="px-2.5 py-1 rounded-lg bg-[#E5D5BC] text-[#171614] text-[11px] font-bold"
-                      >
-                        OK
-                      </button>
-                    </form>
-                  ) : (
-                    <p className="text-3xl font-extrabold tracking-tight text-[#F7F4EF]">
-                      {formatAngka(ringkasan.visitors)}
-                    </p>
-                  )}
-                  <p className="text-[11px] text-[#7D766D]">dicatat panitia</p>
-                </div>
-              )}
             </div>
           )}
 
@@ -840,7 +761,7 @@ export default function SetelahAcaraPage({
             {modeTampilan === 'denah' ? (
               <section className="lg:col-span-7 bg-[#181715] rounded-2xl border border-[#2A2825] p-6 space-y-6">
                 {barisDenah.length === 0 ? (
-                  <div className="py-20 text-center text-xs text-[#7D766D]">
+                  <div className="py-20 text-center text-xs text-[#9D968C]">
                     Belum ada data booth pada denah acara ini.
                   </div>
                 ) : (
@@ -920,7 +841,7 @@ export default function SetelahAcaraPage({
                                   >
                                     {booth.code}
                                   </span>
-                                  <span className="text-[10px] text-[#7D766D] mt-1 leading-none">
+                                  <span className="text-[10px] text-[#9D968C] mt-1 leading-none">
                                     {booth.size}
                                   </span>
                                 </button>
@@ -972,7 +893,7 @@ export default function SetelahAcaraPage({
                 </div>
 
                 {items.length === 0 ? (
-                  <div className="px-6 pb-10 pt-4 text-center text-xs text-[#7D766D]">
+                  <div className="px-6 pb-10 pt-4 text-center text-xs text-[#9D968C]">
                     Belum ada booth terkonfirmasi pada acara ini.
                   </div>
                 ) : (
@@ -1021,6 +942,7 @@ export default function SetelahAcaraPage({
                                 </div>
                                 <p className="text-[11px] text-[#9D968C] mt-0.5">
                                   {item.business_name}
+                                  {item.status === 'resigned' && ' · mundur'}
                                 </p>
                               </td>
 
@@ -1040,7 +962,7 @@ export default function SetelahAcaraPage({
                                     </span>
                                   </div>
                                 ) : (
-                                  <span className="text-[11px] text-[#6E6860]">
+                                  <span className="text-[11px] text-[#9D968C]">
                                     Belum diisi
                                   </span>
                                 )}
@@ -1054,7 +976,7 @@ export default function SetelahAcaraPage({
 
                               <td className="py-4 px-6 text-[#D6D0C7] leading-relaxed">
                                 {item.suggestion || (
-                                  <span className="text-[#6E6860]">—</span>
+                                  <span className="text-[#9D968C]">—</span>
                                 )}
                               </td>
                             </tr>
@@ -1072,7 +994,7 @@ export default function SetelahAcaraPage({
             {/* ============================================================= */}
             <section className="lg:col-span-5 bg-[#181715] rounded-2xl border border-[#8E8577]/45 p-6">
               {!itemTerpilih ? (
-                <div className="py-16 text-center text-xs text-[#7D766D]">
+                <div className="py-16 text-center text-xs text-[#9D968C]">
                   Pilih salah satu booth untuk mengisi evaluasi internal tenant.
                 </div>
               ) : (
@@ -1086,14 +1008,22 @@ export default function SetelahAcaraPage({
                       </h2>
                       <p className="text-xs text-[#9D968C] mt-0.5">
                         {itemTerpilih.owner_name} ·{' '}
-                        {itemTerpilih.participation_count} kali ikut bazar
+                        {itemTerpilih.participation_count === null
+                          ? 'riwayat bazar gagal dimuat'
+                          : `${itemTerpilih.participation_count} kali ikut di acaramu`}
                       </p>
                     </div>
 
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#192D24] border border-[#294D3D] text-[#8CE0B5] text-[11px] font-semibold shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#52C48A]" />
-                      Terkonfirmasi
-                    </span>
+                    {itemTerpilih.status === 'resigned' ? (
+                      <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#22201D] border border-[#35322C] text-[#C4BDB2] text-[11px] font-semibold shrink-0">
+                        Mengundurkan Diri
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#192D24] border border-[#294D3D] text-[#8CE0B5] text-[11px] font-semibold shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#52C48A]" />
+                        Terkonfirmasi
+                      </span>
+                    )}
                   </div>
 
                   <p className="text-xs font-bold text-[#EAE5DC]">
@@ -1102,10 +1032,17 @@ export default function SetelahAcaraPage({
 
                   {/* 1. Kehadiran */}
                   <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-[#D6D0C7]">
+                    <p
+                      id="eval-attendance"
+                      className="block text-xs font-semibold text-[#D6D0C7]"
+                    >
                       Kehadiran
-                    </label>
-                    <div className="flex flex-wrap gap-2">
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="eval-attendance"
+                      className="flex flex-wrap gap-2"
+                    >
                       {[
                         { id: 'hadir', label: 'Tepat waktu' },
                         { id: 'terlambat', label: 'Terlambat' },
@@ -1116,6 +1053,7 @@ export default function SetelahAcaraPage({
                           <button
                             key={opsi.id}
                             type="button"
+                            aria-pressed={aktif}
                             onClick={() =>
                               ubahFieldEvaluasi('attendance', opsi.id)
                             }
@@ -1134,20 +1072,28 @@ export default function SetelahAcaraPage({
 
                   {/* 2. Kebersihan */}
                   <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-[#D6D0C7]">
+                    <p
+                      id="eval-cleanliness"
+                      className="block text-xs font-semibold text-[#D6D0C7]"
+                    >
                       Kebersihan
-                    </label>
-                    <div className="flex flex-wrap gap-2">
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="eval-cleanliness"
+                      className="flex flex-wrap gap-2"
+                    >
                       {[
                         { id: 'baik', label: 'Baik' },
                         { id: 'cukup', label: 'Cukup' },
-                        { id: 'buruk', label: 'Buruk' },
+                        { id: 'kurang', label: 'Kurang' },
                       ].map((opsi) => {
                         const aktif = itemTerpilih.cleanliness === opsi.id;
                         return (
                           <button
                             key={opsi.id}
                             type="button"
+                            aria-pressed={aktif}
                             onClick={() =>
                               ubahFieldEvaluasi('cleanliness', opsi.id)
                             }
@@ -1166,10 +1112,17 @@ export default function SetelahAcaraPage({
 
                   {/* 3. Kepatuhan aturan */}
                   <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-[#D6D0C7]">
+                    <p
+                      id="eval-compliance"
+                      className="block text-xs font-semibold text-[#D6D0C7]"
+                    >
                       Kepatuhan aturan
-                    </label>
-                    <div className="flex flex-wrap gap-2">
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="eval-compliance"
+                      className="flex flex-wrap gap-2"
+                    >
                       {[
                         { id: 'baik', label: 'Patuh' },
                         { id: 'cukup', label: 'Teguran' },
@@ -1180,6 +1133,7 @@ export default function SetelahAcaraPage({
                           <button
                             key={opsi.id}
                             type="button"
+                            aria-pressed={aktif}
                             onClick={() =>
                               ubahFieldEvaluasi('compliance', opsi.id)
                             }
@@ -1196,15 +1150,41 @@ export default function SetelahAcaraPage({
                     </div>
                   </div>
 
-                  {/* Kotak Catatan Insiden & Tindak Lanjut */}
-                  <div>
+                  {/* Catatan Insiden & Tindak Lanjut */}
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="eval-insiden"
+                      className="block text-xs font-semibold text-[#D6D0C7]"
+                    >
+                      Catatan insiden
+                    </label>
                     <textarea
+                      id="eval-insiden"
                       rows={3}
                       value={itemTerpilih.incident_note}
                       onChange={(e) =>
                         ubahFieldEvaluasi('incident_note', e.target.value)
                       }
-                      placeholder="Insiden & tindak lanjut (kosongkan jika tidak ada insiden)..."
+                      placeholder="Kosongkan jika tidak ada insiden"
+                      className="w-full px-3.5 py-3 rounded-xl bg-[#1C1B19] border border-[#2B2926] text-xs text-[#E8E3DA] placeholder-[#6B655D] leading-relaxed focus:outline-none focus:border-[#E5D5BC] resize-none transition"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="eval-tindak-lanjut"
+                      className="block text-xs font-semibold text-[#D6D0C7]"
+                    >
+                      Tindak lanjut
+                    </label>
+                    <textarea
+                      id="eval-tindak-lanjut"
+                      rows={2}
+                      value={itemTerpilih.follow_up}
+                      onChange={(e) =>
+                        ubahFieldEvaluasi('follow_up', e.target.value)
+                      }
+                      placeholder="Contoh: sudah ditegur dan area booth dibersihkan"
                       className="w-full px-3.5 py-3 rounded-xl bg-[#1C1B19] border border-[#2B2926] text-xs text-[#E8E3DA] placeholder-[#6B655D] leading-relaxed focus:outline-none focus:border-[#E5D5BC] resize-none transition"
                     />
                   </div>
@@ -1238,7 +1218,7 @@ export default function SetelahAcaraPage({
                           )}
                         </span>
                       ) : (
-                        <span className="text-[#7D766D]">
+                        <span className="text-[#9D968C]">
                           Tenant belum mengirimkan feedback untuk acara ini.
                         </span>
                       )}
