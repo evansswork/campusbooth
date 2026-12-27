@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { bukaFileSementara } from '../../../../components/ketua/fileSementara';
 import { dariInputWib, keInputWib } from '../../../../components/ketua/waktuWib';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
@@ -291,22 +292,10 @@ function PanelVerifikasiBukti({
     };
   }, [pathBukti, item.is_pdf_proof]);
 
-  async function handleBukaBukti() {
-    // Tab dibuka lebih dulu supaya tidak dianggap pop-up oleh browser.
-    const tab = window.open('', '_blank');
-    try {
-      const url = await linkSementara(
-        createClient(),
-        BUCKET.BUKTI_BAYAR,
-        pathBukti
-      );
-      if (!tab) throw new Error('Tab baru belum bisa dibuka. Izinkan pop-up untuk situs ini.');
-      tab.opener = null;
-      tab.location.href = url;
-    } catch (err) {
-      tab?.close();
-      onGalat(buatGalat('Bukti transfer gagal dibuka', err));
-    }
+  function handleBukaBukti() {
+    bukaFileSementara(createClient(), BUCKET.BUKTI_BAYAR, pathBukti, {
+      onGalat: (err) => onGalat(buatGalat('Bukti transfer gagal dibuka', err)),
+    });
   }
 
   return (

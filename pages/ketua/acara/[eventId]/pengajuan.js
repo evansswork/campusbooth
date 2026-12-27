@@ -3,6 +3,7 @@ import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { bukaFileSementara } from '../../../../components/ketua/fileSementara';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { BUCKET } from '@/lib/storage';
@@ -378,22 +379,10 @@ export default function PengajuanPage({
     setSedangBukaProposal(true);
     setPesan(null);
 
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase.storage
-        .from(BUCKET.PROPOSAL)
-        .createSignedUrl(pathFile, 60 * 15);
-
-      if (error || !data?.signedUrl) {
-        throw error || new Error('Gagal membuat tautan akses proposal.');
-      }
-
-      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
-    } catch (err) {
-      setPesan(buatGalat('Proposal gagal dibuka', err));
-    } finally {
-      setSedangBukaProposal(false);
-    }
+    await bukaFileSementara(createClient(), BUCKET.PROPOSAL, pathFile, {
+      onGalat: (err) => setPesan(buatGalat('Proposal gagal dibuka', err)),
+    });
+    setSedangBukaProposal(false);
   }
 
   async function handleSetujui() {
