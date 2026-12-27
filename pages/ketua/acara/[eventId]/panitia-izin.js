@@ -600,7 +600,7 @@ export default function PanitiaIzinPage({
                 >
                   {sedangUpdateId === `hapus-${modalHapus.user_id}`
                     ? 'Menghapus...'
-                    : 'Ya, Hapus'}
+                    : 'Hapus'}
                 </button>
               </div>
             </div>
