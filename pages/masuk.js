@@ -5,9 +5,7 @@ import { AuthShell } from '@/components/Layout'
 import { Alert, Button, Field, Icon, Input } from '@/components/ui'
 import { createClient } from '@/lib/supabase/component'
 import { PESAN_ERROR_MASUK } from '@/lib/label'
-
-// Hanya path di situs sendiri (cegah open redirect)
-const tujuanAman = (n) => (typeof n === 'string' && n.startsWith('/') && !n.startsWith('//') ? n : null)
+import { tujuanAman } from '@/lib/tujuan'
 
 export async function getServerSideProps(context) {
   return {
@@ -26,7 +24,6 @@ export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = 
   const daftar = Boolean(router.query.daftar) || daftarAwal
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [ingat, setIngat] = useState(true)
   const [galat, setGalat] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -123,16 +120,7 @@ export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = 
           />
         </Field>
 
-        <div className="flex items-center justify-between gap-3 pt-0.5 text-sm">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-ink-2 select-none">
-            <input
-              type="checkbox"
-              checked={ingat}
-              onChange={(e) => setIngat(e.target.checked)}
-              className="h-4 w-4 rounded border-line bg-surface accent-primary"
-            />
-            <span>Ingat saya</span>
-          </label>
+        <div className="flex justify-end pt-0.5 text-sm">
           <Link href="/lupa-sandi" className="font-semibold text-ink hover:text-primary">
             Lupa kata sandi?
           </Link>

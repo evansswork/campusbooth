@@ -1,5 +1,20 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Jangan umumkan framework lewat header X-Powered-By
+  poweredByHeader: false,
+  // Header keamanan untuk semua halaman dan API
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+    ]
+  },
   // Tailwind v4 lewat loader Turbopack
   turbopack: {
     rules: {
