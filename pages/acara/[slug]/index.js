@@ -2,32 +2,36 @@ import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Layout, { useUser } from '@/components/Layout'
-import Denah, { Denah3D, DenahSkeleton, formatUkuranBooth, posisiDeskriptif, useBooths } from '@/components/Denah'
-import { rentangTanggal, statusPendaftaran } from '@/components/KartuAcara'
+import Denah, { dekatPanggung, Denah3D, DenahSkeleton, formatUkuranBooth, posisiDeskriptif, useBooths } from '@/components/Denah'
+import { bolehDiajukan, rentangTanggal, slotDibukaLagi, statusPendaftaran } from '@/components/KartuAcara'
 import { Alert, Button, ButtonLink, Card, Eyebrow, Icon, SegmentedTabs, StatusBadge, Toast } from '@/components/ui'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { createClient as createBrowserClient } from '@/lib/supabase/component'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { BUCKET, linkPublik } from '@/lib/storage'
 import { rupiah, tanggalJam, tanggalPendek } from '@/lib/format'
 import { labelFasilitas, linkWa, STATUS_BOOTH } from '@/lib/label'
+import { hexWarnaBooth } from '@/lib/palet'
 
 export async function getServerSideProps(context) {
   const supabase = createServerClient(context.req, context.res)
-  const { data: acara } = await supabase
+  const acaraRes = await supabase
     .from('events')
     .select(
       'id, slug, name, description, location, start_date, end_date, registration_opens_at, registration_closes_at, status, map_image_path, map_width_px, map_height_px, area_width_m, area_length_m, contact_name, contact_whatsapp, contact_email, service_hours, cancelled_reason'
     )
     .eq('slug', context.params.slug)
     .maybeSingle()
+  const acara = dataWajib(acaraRes, 'acara')
 
   if (!acara || acara.status === 'draft') return { notFound: true }
 
-  const { data: booths } = await supabase
+  const boothsRes = await supabase
     .from('public_booth_status')
     .select('*')
     .eq('event_id', acara.id)
     .order('code')
+  const booths = dataWajib(boothsRes, 'status booth')
 
   // Cek peran & pembatasan bila user sedang login (untuk D23 & D24)
   let guardAwal = { peran: null, pembatasan: null, pengajuanAktif: null }
@@ -45,11 +49,12 @@ export async function getServerSideProps(context) {
         .in('status', ['submitted', 'awaiting_payment', 'payment_review', 'confirmed'])
         .maybeSingle(),
     ])
+    const aktif = dataWajib(appRes, 'pengajuan aktif')
     guardAwal = {
-      peran: memRes.data?.role || null,
-      pembatasan: restRes.data?.reason || null,
-      pengajuanAktif: appRes.data
-        ? { id: appRes.data.id, status: appRes.data.status, code: (Array.isArray(appRes.data.booths) ? appRes.data.booths[0] : appRes.data.booths)?.code }
+      peran: dataWajib(memRes, 'peran panitia')?.role || null,
+      pembatasan: dataWajib(restRes, 'pembatasan tenant')?.reason || null,
+      pengajuanAktif: aktif
+        ? { id: aktif.id, status: aktif.status, code: (Array.isArray(aktif.booths) ? aktif.booths[0] : aktif.booths)?.code }
         : null,
     }
   }
@@ -100,7 +105,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
     [pilihId]
   )
 
-  const [booths, , memuat] = useBooths(acara.id, boothAwal, tanganiPerubahanRealtime)
+  const [booths, , memuat, , galatBooth] = useBooths(acara.id, boothAwal, tanganiPerubahanRealtime)
 
   // Segarkan guard saat user berubah di klien
   useEffect(() => {
@@ -117,6 +122,9 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
         .in('status', ['submitted', 'awaiting_payment', 'payment_review', 'confirmed'])
         .maybeSingle(),
     ]).then(([memRes, restRes, appRes]) => {
+      // Gagal menyegarkan: pertahankan hasil dari server, jangan dianggap "tanpa batasan"
+      const gagal = memRes.error || restRes.error || appRes.error
+      if (gagal) return console.error('Gagal menyegarkan status akun:', gagal.message)
       setGuard({
         peran: memRes.data?.role || null,
         pembatasan: restRes.data?.reason || null,
@@ -128,7 +136,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
   }, [user?.id, acara.id])
 
   // Filter & Pencarian (D03)
-  const [filterStatus, setFilterStatus] = useState('all') // 'all' | 'available' | 'booked' | 'filled'
+  const [filterStatus, setFilterStatus] = useState('all') // 'all' | 'available' | 'booked' | 'filled' | 'closed'
   const [cari, setCari] = useState('')
   const [fListrik, setFListrik] = useState(false)
   const [fPanggung, setFPanggung] = useState(false)
@@ -136,9 +144,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
 
   const ambangMurah = useMemo(() => {
     const harga = booths.map((b) => b.price).filter((p) => p != null)
-    if (!harga.length) return 600000
-    const unik = [...new Set(harga)].sort((a, b) => a - b)
-    return unik[0]
+    return harga.length ? Math.min(...harga) : null
   }, [booths])
 
   const cocokSet = useMemo(() => {
@@ -147,12 +153,10 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
     const q = cari.trim().toLowerCase()
     const s = new Set()
     for (const b of booths) {
-      if (filterStatus === 'available' && b.status !== 'available') continue
-      if (filterStatus === 'booked' && b.status !== 'booked') continue
-      if (filterStatus === 'filled' && !['filled', 'closed'].includes(b.status)) continue
+      if (filterStatus !== 'all' && b.status !== filterStatus) continue
       if (q && !b.code.toLowerCase().includes(q) && !(b.business_name || '').toLowerCase().includes(q)) continue
       if (fListrik && !(b.facilities || []).some((f) => String(f).toLowerCase().includes('listrik'))) continue
-      if (fPanggung && !(Number(b.y_pct) < 35 || (b.facilities || []).some((f) => String(f).toLowerCase().includes('panggung')))) continue
+      if (fPanggung && !dekatPanggung(b)) continue
       if (fMurah && b.price > ambangMurah) continue
       s.add(b.booth_id)
     }
@@ -163,9 +167,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
     () =>
       booths.reduce(
         (m, b) => {
-          const k = b.status === 'closed' ? 'filled' : b.status
-          m[k] = (m[k] || 0) + 1
-          if (b.status === 'closed') m.closed = (m.closed || 0) + 1
+          m[b.status] += 1
           return m
         },
         { available: 0, booked: 0, filled: 0, closed: 0 }
@@ -176,10 +178,6 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
   const pilih = booths.find((b) => b.booth_id === pilihId) || null
   const daftar = statusPendaftaran(acara)
   const infoPos = pilih ? posisiDeskriptif(pilih, booths) : null
-
-  const slotDibukaLagi = (b) => Boolean(b?.reopened_until && new Date(b.reopened_until) > new Date())
-  const bolehDiajukanSecaraWaktu = (b) =>
-    b?.status === 'available' && acara.status === 'published' && (daftar?.buka || slotDibukaLagi(b))
 
   const sedangKonflik = pilih && konflikId === pilih.booth_id && pilih.status !== 'available'
   const alternatifSerupa = pilih
@@ -312,6 +310,9 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
                   { id: 'available', label: `Tersedia ${jumlah.available}`, dot: 'bg-tersedia' },
                   { id: 'booked', label: `Dipesan ${jumlah.booked}`, dot: 'bg-dipesan' },
                   { id: 'filled', label: `Terisi ${jumlah.filled}`, dot: 'bg-terisi' },
+                  ...(jumlah.closed > 0
+                    ? [{ id: 'closed', label: `Ditutup ${jumlah.closed}`, dot: 'border border-dashed border-terisi' }]
+                    : []),
                 ].map((chip) => {
                   const aktif = filterStatus === chip.id
                   return (
@@ -351,7 +352,9 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
               {[
                 { aktif: fListrik, set: setFListrik, label: 'Ada listrik' },
                 { aktif: fPanggung, set: setFPanggung, label: 'Dekat panggung' },
-                { aktif: fMurah, set: setFMurah, label: `Harga ≤ ${rupiah(ambangMurah)}` },
+                ...(ambangMurah != null
+                  ? [{ aktif: fMurah, set: setFMurah, label: `Harga ≤ ${rupiah(ambangMurah)}` }]
+                  : []),
               ].map((f) => (
                 <button
                   key={f.label}
@@ -379,6 +382,12 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
               </div>
             )}
 
+            {galatBooth && (
+              <Alert warna="warn" className="mt-3">
+                Status booth belum bisa disegarkan. Yang tampil adalah data terakhir, dan akan dicoba lagi otomatis.
+              </Alert>
+            )}
+
             {/* Kanvas Denah 2D / 3D / Skeleton */}
             <div key={mode} className="cb-fade-in mt-4">
               {memuat ? (
@@ -390,6 +399,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
                   dipilih={pilih?.booth_id}
                   onPilih={klikBooth}
                   cocokSet={cocokSet}
+                  tampilkanDitutup
                 />
               ) : (
                 <Denah
@@ -398,6 +408,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
                   dipilih={pilih?.booth_id}
                   onPilih={klikBooth}
                   cocokSet={cocokSet}
+                  tampilkanDitutup
                 />
               )}
             </div>
@@ -405,7 +416,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
             <p className="mt-3 flex items-center gap-2 text-xs text-muted">
               <Icon name="search" size={13} />
               <span>
-                Klik booth hijau untuk melihat detail. Abu: terisi atau ditutup. Merah muda: sedang dipesan.
+                Klik booth hijau untuk melihat detail. Merah muda: sedang dipesan. Abu: terisi. Abu putus-putus: ditutup.
               </span>
             </p>
           </Card>
@@ -434,7 +445,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
                 setPilihId(b.booth_id)
               }}
               onKembaliDenah={() => setKonflikId(null)}
-              bolehDiajukanSecaraWaktu={bolehDiajukanSecaraWaktu(pilih)}
+              bolehDiajukanSecaraWaktu={bolehDiajukan(acara, pilih)}
               slotDibukaLagi={slotDibukaLagi(pilih)}
               linkAjukan={linkAjukan}
             />
@@ -561,7 +572,7 @@ export function LayarDenahAcara({ acara, boothAwal, guardAwal, modeAwal = '2d' }
             </div>
 
             <div className="mt-4 space-y-2.5">
-              {bolehDiajukanSecaraWaktu(pilih) && !guard.peran && !guard.pembatasan && !guard.pengajuanAktif ? (
+              {bolehDiajukan(acara, pilih) && !guard.peran && !guard.pembatasan && !guard.pengajuanAktif ? (
                 <ButtonLink href={linkAjukan} size="lg" className="w-full">
                   Ajukan booth ini
                 </ButtonLink>
@@ -713,7 +724,7 @@ function PanelDetailBooth({
               {pilih.design_color && (
                 <span
                   className="h-3 w-3 shrink-0 rounded-full ring-1 ring-white/25"
-                  style={{ backgroundColor: pilih.design_color }}
+                  style={{ backgroundColor: hexWarnaBooth(pilih.design_color) }}
                 />
               )}
               <span>{pilih.design_template || 'Standar'}</span>

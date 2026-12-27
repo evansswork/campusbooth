@@ -14,6 +14,13 @@ export function statusPendaftaran(a, now = Date.now()) {
   return { label: 'Buka', detail: 'Pendaftaran buka', warna: 'tersedia', buka: true }
 }
 
+// Booth yang dibuka lagi setelah tenant mundur tetap menerima pengajuan sampai batasnya,
+// walaupun pendaftaran acara sudah tutup.
+export const slotDibukaLagi = (b) => Boolean(b?.reopened_until && new Date(b.reopened_until) > new Date())
+
+export const bolehDiajukan = (a, b) =>
+  a?.status === 'published' && b?.status === 'available' && Boolean(statusPendaftaran(a)?.buka || slotDibukaLagi(b))
+
 export const rentangTanggal = (a) => {
   if (!a?.start_date) return ''
   return a.end_date && a.end_date !== a.start_date

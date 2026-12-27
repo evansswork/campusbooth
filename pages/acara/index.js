@@ -14,19 +14,23 @@ export async function getServerSideProps(context) {
 
   const acara = data ?? []
   let boothRingkas = []
+  let galatBooth = null
   if (acara.length > 0) {
-    const { data: b } = await supabase
+    const { data: b, error: errBooth } = await supabase
       .from('public_booth_status')
       .select('event_id, status, price')
       .in('event_id', acara.map((a) => a.id))
     boothRingkas = b ?? []
+    galatBooth = errBooth
   }
+
+  if (error || galatBooth) console.error('Gagal memuat daftar acara:', (error || galatBooth).message)
 
   return {
     props: {
       acara,
       boothRingkas,
-      galat: error?.message ?? null,
+      galat: error || galatBooth ? 'Data acara belum bisa dimuat lengkap. Muat ulang halaman ini beberapa saat lagi.' : null,
     },
   }
 }
@@ -118,7 +122,7 @@ export default function DaftarAcara({ acara, boothRingkas, galat }) {
 
       {/* Event Grid */}
       <div className="mt-6">
-        {tersaring.length === 0 ? (
+        {galat && acara.length === 0 ? null : tersaring.length === 0 ? (
           <div className="rounded-3xl border border-line bg-surface p-12 text-center">
             <p className="font-display text-lg font-bold text-ink">Tidak ada acara yang cocok</p>
             <p className="mt-1 text-sm text-muted">

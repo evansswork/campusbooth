@@ -3,6 +3,7 @@ import { useRouter } from 'next/router'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import Layout from '@/components/Layout'
 import { formatUkuranBooth, useBooths } from '@/components/Denah'
+import { bolehDiajukan, slotDibukaLagi, statusPendaftaran } from '@/components/KartuAcara'
 import {
   Alert,
   BoothChip,
@@ -17,9 +18,10 @@ import {
   Textarea,
 } from '@/components/ui'
 import { createClient } from '@/lib/supabase/component'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 import { BUCKET, PATH, cekFile } from '@/lib/storage'
-import { rupiah, ukuranFile } from '@/lib/format'
+import { rupiah, tanggalJam, ukuranFile } from '@/lib/format'
 import { labelFasilitas } from '@/lib/label'
 import { KETENTUAN } from '@/lib/ketentuan'
 
@@ -39,11 +41,12 @@ export async function muatPropsAjukan(context, kodeDariPath = null) {
   if (auth.redirect) return auth
   const { supabase, claims } = auth
 
-  const { data: acara } = await supabase
+  const acaraRes = await supabase
     .from('events')
-    .select('id, slug, name, location, status, map_image_path, map_width_px, map_height_px, area_width_m, area_length_m')
+    .select('id, slug, name, location, status, registration_opens_at, registration_closes_at, map_image_path, map_width_px, map_height_px, area_width_m, area_length_m')
     .eq('slug', context.params.slug)
     .maybeSingle()
+  const acara = dataWajib(acaraRes, 'acara')
 
   if (!acara || acara.status !== 'published') return { notFound: true }
 
@@ -54,13 +57,14 @@ export async function muatPropsAjukan(context, kodeDariPath = null) {
     supabase.from('event_restrictions').select('reason').eq('event_id', acara.id).eq('tenant_id', claims.sub).maybeSingle(),
   ])
 
-  const booths = boothsRes.data ?? []
+  const booths = dataWajib(boothsRes, 'status booth') ?? []
   const targetRef = kodeDariPath || context.query.booth || null
   const cocok =
     (targetRef &&
       booths.find(
         (b) => b.booth_id === targetRef || b.code.toLowerCase() === String(targetRef).toLowerCase()
       )) ||
+    booths.find((b) => bolehDiajukan(acara, b)) ||
     booths.find((b) => b.status === 'available') ||
     booths[0] ||
     null
@@ -71,9 +75,9 @@ export async function muatPropsAjukan(context, kodeDariPath = null) {
       boothAwal: booths,
       userId: claims.sub,
       boothAwalId: cocok?.booth_id ?? null,
-      waAwal: profRes.data?.phone_wa ?? '',
-      peranPanitia: memRes.data?.role ?? null,
-      alasanDibatasi: restRes.data?.reason ?? null,
+      waAwal: dataWajib(profRes, 'profil')?.phone_wa ?? '',
+      peranPanitia: dataWajib(memRes, 'peran panitia')?.role ?? null,
+      alasanDibatasi: dataWajib(restRes, 'pembatasan tenant')?.reason ?? null,
     },
   }
 }
@@ -92,7 +96,7 @@ export function FormAjukan({
   alasanDibatasi,
 }) {
   const router = useRouter()
-  const [booths] = useBooths(acara.id, boothAwal)
+  const [booths, , , , galatBooth] = useBooths(acara.id, boothAwal)
   const [boothId, setBoothId] = useState(boothAwalId)
   const [pilihBoothModal, setPilihBoothModal] = useState(false)
 
@@ -110,6 +114,8 @@ export function FormAjukan({
   const inputRef = useRef(null)
 
   const booth = booths.find((b) => b.booth_id === boothId) || null
+  const daftar = statusPendaftaran(acara)
+  const pendaftaranTutup = !daftar?.buka && !slotDibukaLagi(booth)
   const ubah = (k) => (e) => {
     const val = e.target.value
     setF((prev) => ({ ...prev, [k]: val }))
@@ -127,6 +133,7 @@ export function FormAjukan({
     const e = {}
     if (!booth) e.booth = 'Pilih salah satu booth yang tersedia terlebih dahulu.'
     else if (booth.status !== 'available') e.booth = `Booth ${booth.code} baru saja diambil. Pilih booth lain.`
+    else if (pendaftaranTutup) e.booth = `${daftar?.detail || 'Pendaftaran ditutup'}. Booth ${booth.code} tidak bisa diajukan.`
     if (!namaUsaha.trim()) e.nama = 'Isi nama usaha agar panitia bisa mengenali booth-mu.'
     if (!f.kategori) e.kategori = 'Pilih kategori produk.'
     if (!f.deskripsi.trim()) e.deskripsi = 'Deskripsi wajib diisi supaya Ketua bisa menilai produkmu.'
@@ -152,7 +159,12 @@ export function FormAjukan({
     // Simpan WA ke profil bila berubah
     const waBersih = f.wa.replace(/[\s-]/g, '')
     if (waBersih && waBersih !== waAwal) {
-      await supabase.from('profiles').update({ phone_wa: waBersih }).eq('id', userId)
+      const { error: errWa } = await supabase.from('profiles').update({ phone_wa: waBersih }).eq('id', userId)
+      if (errWa) {
+        setLoading(false)
+        setGalatServer(`Nomor WhatsApp gagal disimpan: ${errWa.message}. Pengajuan belum terkirim, coba lagi.`)
+        return
+      }
     }
 
     const path = PATH.proposal(acara.id, userId)
@@ -207,6 +219,19 @@ export function FormAjukan({
           {acara.name} · {acara.location}
         </p>
       </div>
+
+      {pendaftaranTutup && (
+        <Alert warna="warn" judul={daftar?.detail || 'Pendaftaran ditutup'} className="mt-5">
+          {daftar?.label === 'Segera'
+            ? `Pengajuan bisa dikirim mulai ${tanggalJam(acara.registration_opens_at)}.`
+            : `Pendaftaran berakhir ${tanggalJam(acara.registration_closes_at)}. Hanya booth yang dibuka lagi karena tenant sebelumnya mundur yang masih bisa diajukan.`}
+        </Alert>
+      )}
+      {galatBooth && (
+        <Alert warna="warn" className="mt-5">
+          Status booth belum bisa disegarkan. Yang tampil adalah data terakhir.
+        </Alert>
+      )}
 
       {/* Guard Panitia / Dibatasi */}
       {(peranPanitia || alasanDibatasi) && (
@@ -398,7 +423,7 @@ export function FormAjukan({
                 type="submit"
                 size="lg"
                 loading={loading}
-                disabled={Boolean(peranPanitia || alasanDibatasi || errField.file)}
+                disabled={Boolean(peranPanitia || alasanDibatasi || pendaftaranTutup || errField.file)}
               >
                 Kirim pengajuan
               </Button>
@@ -439,7 +464,7 @@ export function FormAjukan({
                 {pilihBoothModal && (
                   <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-line bg-[#151413] p-2.5">
                     {booths
-                      .filter((b) => b.status === 'available')
+                      .filter((b) => bolehDiajukan(acara, b))
                       .map((b) => (
                         <button
                           key={b.booth_id}

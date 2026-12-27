@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/component'
 import { BUCKET, linkPublik } from '@/lib/storage'
 import { STATUS_BOOTH } from '@/lib/label'
-import { rupiah } from '@/lib/format'
+import { rupiah, ukuranMeter } from '@/lib/format'
+import { hexWarnaBooth } from '@/lib/palet'
 import { Icon } from '@/components/ui'
 
 // Gaya petak booth 2D sesuai Figma 01 · Design System:
@@ -24,21 +25,14 @@ const GAYA_BOOTH_2D = {
     'border-dashed border-terisi/40 bg-[#151412]/85 text-muted opacity-70',
 }
 
-export function formatUkuranBooth(b) {
-  if (b?.width_m != null && b?.length_m != null) {
-    const w = Number(b.width_m)
-    const l = Number(b.length_m)
-    const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '').replace('.', ','))
-    return `${fmt(w)}×${fmt(l)} m`
-  }
-  return '3×3 m'
-}
+export const formatUkuranBooth = (b) => ukuranMeter(b?.width_m, b?.length_m) || '—'
+
+// Ditandai Ketua lewat fasilitas booth, bukan ditebak dari posisinya di denah
+export const dekatPanggung = (b) => (b?.facilities || []).includes('dekat_panggung')
 
 export function posisiDeskriptif(b, semua = []) {
   if (!b) return ''
   const baris = String(b.code || '').replace(/[0-9]/g, '') || 'Utama'
-  const dekatPanggung =
-    Number(b.y_pct ?? 50) < 35 || (b.facilities || []).some((f) => String(f).toLowerCase().includes('panggung'))
   const nomor = parseInt(String(b.code || '').replace(/\D/g, ''), 10)
   const tetangga = []
   if (!Number.isNaN(nomor)) {
@@ -48,7 +42,7 @@ export function posisiDeskriptif(b, semua = []) {
     if (kanan) tetangga.push(kanan)
   }
   return {
-    ringkas: `Baris ${baris}${dekatPanggung ? ', dekat panggung' : ', area pengunjung'}`,
+    ringkas: `Baris ${baris}${dekatPanggung(b) ? ', dekat panggung' : ', area pengunjung'}`,
     tetangga,
   }
 }
@@ -57,6 +51,7 @@ export function posisiDeskriptif(b, semua = []) {
 export function useBooths(eventId, awal = [], onPerubahan) {
   const [state, setState] = useState({ eventId, data: awal })
   const [memuat, setMemuat] = useState(false)
+  const [galat, setGalat] = useState(false)
   const prevRef = useRef(awal)
   const cbRef = useRef(onPerubahan)
 
@@ -72,11 +67,13 @@ export function useBooths(eventId, awal = [], onPerubahan) {
 
   const muat = useCallback(async () => {
     if (!eventId) return
-    const { data } = await createClient()
+    const { data, error } = await createClient()
       .from('public_booth_status')
       .select('*')
       .eq('event_id', eventId)
       .order('code')
+    setGalat(Boolean(error))
+    if (error) console.error('Gagal menyegarkan status booth:', error.message)
     if (data) {
       if (cbRef.current) cbRef.current(prevRef.current, data)
       prevRef.current = data
@@ -102,14 +99,17 @@ export function useBooths(eventId, awal = [], onPerubahan) {
     }
   }, [eventId, muat])
 
-  return [booths, muat, memuat, setMemuat]
+  return [booths, muat, memuat, setMemuat, galat]
 }
 
-export function Legenda({ tampilkanDipilih = true }) {
+export function Legenda({ tampilkanDipilih = true, tampilkanDitutup = false }) {
   const daftar = [
     { key: 'available', label: STATUS_BOOTH.available.label, swatch: 'border-tersedia bg-tersedia-soft' },
     { key: 'booked', label: STATUS_BOOTH.booked.label, swatch: 'border-dashed border-dipesan bg-dipesan-soft' },
     { key: 'filled', label: STATUS_BOOTH.filled.label, swatch: 'border-terisi bg-surface-2' },
+    ...(tampilkanDitutup
+      ? [{ key: 'closed', label: STATUS_BOOTH.closed.label, swatch: 'border-dashed border-terisi/70 bg-[#151412]' }]
+      : []),
     ...(tampilkanDipilih
       ? [{ key: 'selected', label: 'Dipilih', swatch: 'border-primary bg-primary shadow-[0_0_8px_rgba(229,213,188,0.5)]' }]
       : []),
@@ -159,6 +159,7 @@ export default function Denah({
   onPilih,
   cocokSet = null,
   tampilkanZoom = true,
+  tampilkanDitutup = false,
 }) {
   const supabase = useMemo(() => createClient(), [])
   const [zoom, setZoom] = useState(1)
@@ -351,7 +352,7 @@ export default function Denah({
                   <span
                     aria-hidden="true"
                     className="absolute inset-x-0 top-0 h-1 opacity-90"
-                    style={{ backgroundColor: b.design_color }}
+                    style={{ backgroundColor: hexWarnaBooth(b.design_color) }}
                   />
                 )}
                 {aktif && (
@@ -374,7 +375,7 @@ export default function Denah({
 
       {/* Footer Legenda + Kontrol Zoom */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-[#11100F] px-4 py-2.5">
-        <Legenda />
+        <Legenda tampilkanDitutup={tampilkanDitutup} />
 
         {tampilkanZoom && (
           <div className="flex items-center gap-1">
@@ -413,16 +414,7 @@ export default function Denah({
 
 // ---------------- Denah 3D Isometrik Interaktif (D10 · Denah 3D publik) ----------------
 
-const WARNA_DESAIN_DEFAULT = {
-  default: '#8F6D3F',
-}
-
-function warnaAtap(c) {
-  if (!c || c === 'default') return WARNA_DESAIN_DEFAULT.default
-  return c
-}
-
-export function Denah3D({ acara, booths = [], dipilih, onPilih, cocokSet = null }) {
+export function Denah3D({ acara, booths = [], dipilih, onPilih, cocokSet = null, tampilkanDitutup = false }) {
   const [rotasi, setRotasi] = useState(-32)
   const [zoom, setZoom] = useState(1)
   const [hoverId, setHoverId] = useState(null)
@@ -675,7 +667,7 @@ export function Denah3D({ acara, booths = [], dipilih, onPilih, cocokSet = null 
           const tinggiLabel = h + (isTerisi ? 24 : 15) + (aktif || diHover ? 4 : 0)
           const labelPos = proy((x1 + x2) / 2, (y1 + y2) / 2, tinggiLabel)
 
-          const atap = warnaAtap(b.design_color)
+          const atap = hexWarnaBooth(b.design_color)
           const tpl = (b.design_template || 'tenda').toLowerCase()
 
           const stroke = aktif
@@ -860,7 +852,7 @@ export function Denah3D({ acara, booths = [], dipilih, onPilih, cocokSet = null 
 
       {/* Legenda bawah + Kontrol Sudut & Zoom */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-[#11100F] px-4 py-2.5 text-xs text-ink-2">
-        <Legenda />
+        <Legenda tampilkanDitutup={tampilkanDitutup} />
         <div className="flex items-center gap-1">
           {sudahDiubah && (
             <button
