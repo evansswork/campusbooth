@@ -14,20 +14,24 @@ export async function getServerSideProps(context) {
   // Ambil slug acara jika acara terbit/selesai agar tombol "Lihat denah acara" bisa langsung ke acara terkait
   let eventSlug = null
   if (surat?.event_name) {
-    const { data: ev } = await supabase
+    const { data: ev, error: errAcara } = await supabase
       .from('events')
       .select('slug')
       .eq('name', surat.event_name)
       .maybeSingle()
+    // Tautan denah hanya pelengkap; keaslian surat tidak bergantung padanya
+    if (errAcara) console.error('Gagal mencari acara untuk surat:', errAcara.message)
     eventSlug = ev?.slug ?? null
   }
+
+  if (error) console.error('Gagal mengecek surat:', error.message)
 
   return {
     props: {
       nomor: nomorParam,
       surat,
       eventSlug,
-      galat: error?.message ?? null,
+      galat: Boolean(error),
     },
   }
 }
@@ -43,13 +47,17 @@ function Baris({ label, children }) {
 
 export default function VerifikasiSurat({ nomor, surat, eventSlug, galat }) {
   const valid = Boolean(surat?.is_valid)
-  const judul = !surat
+  const judul = galat
+    ? 'Surat belum bisa dicek'
+    : !surat
     ? 'Surat tidak ditemukan'
     : valid
       ? 'Surat asli dan berlaku'
       : 'Surat tidak berlaku lagi'
 
-  const subjudul = !surat
+  const subjudul = galat
+    ? 'Ada gangguan saat menghubungi sistem.'
+    : !surat
     ? 'Nomor ini tidak terdaftar di sistem CampusBooth.'
     : valid
       ? 'Diterbitkan CampusBooth dan tercatat resmi di sistem panitia.'
@@ -97,7 +105,9 @@ export default function VerifikasiSurat({ nomor, surat, eventSlug, galat }) {
 
           {/* Isi detail */}
           <div className="px-6 py-5 sm:px-8">
-            {galat && <Alert warna="bad" className="mb-4">{galat}</Alert>}
+            {galat && <Alert warna="bad" className="mb-4">
+              Ini bukan berarti suratnya palsu. Muat ulang halaman ini beberapa saat lagi.
+            </Alert>}
 
             {!surat && !galat && (
               <Alert warna="bad" judul="Surat tidak terdaftar">

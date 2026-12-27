@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import Layout from '@/components/Layout'
 import { ButtonLink, Card, Eyebrow, Icon } from '@/components/ui'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 import {
   ambilNotifDibaca,
@@ -58,8 +59,8 @@ export async function getServerSideProps(context) {
   ])
 
   const notifs = susunNotifikasi({
-    applications: appRes.data ?? [],
-    memberships: memRes.data ?? [],
+    applications: dataWajib(appRes, 'pengajuan') ?? [],
+    memberships: dataWajib(memRes, 'peran panitia') ?? [],
   })
 
   return { props: { notifs, serverNow: Date.now() } }

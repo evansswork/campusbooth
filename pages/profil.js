@@ -3,6 +3,7 @@ import { useState } from 'react'
 import Layout from '@/components/Layout'
 import { Alert, Badge, Button, Card, Eyebrow, Field, Icon, Input } from '@/components/ui'
 import { createClient } from '@/lib/supabase/component'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 import { inisialNama } from '@/lib/label'
 
@@ -21,11 +22,11 @@ export async function getServerSideProps(context) {
 
   return {
     props: {
-      profil: profRes.data ?? { id: uid, full_name: '', phone_wa: '' },
+      profil: dataWajib(profRes, 'profil') ?? { id: uid, full_name: '', phone_wa: '' },
       email: auth.claims.email ?? '',
       isSuperadmin: auth.claims.app_metadata?.role === 'superadmin',
       canChair: Boolean(auth.claims.app_metadata?.can_chair),
-      memberships: memRes.data ?? [],
+      memberships: dataWajib(memRes, 'peran panitia') ?? [],
     },
   }
 }
