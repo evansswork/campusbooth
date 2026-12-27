@@ -1,12 +1,11 @@
 // Bantuan data tampilan booth dan gambar cadangan 2D. Gambar ini hanya dipakai
 // bila scene 3D (SceneBooth3D.js) tidak bisa berjalan di perangkat pengguna.
 
-const TEMPLATE_VALID = ['tenda', 'meja', 'gerobak'];
-const WARNA_BAWAAN = '#8F6D3F';
+import { hexWarnaBooth } from '@/lib/palet';
 
-export function warnaBooth(color) {
-  return color && color !== 'default' ? color : WARNA_BAWAAN;
-}
+const TEMPLATE_VALID = ['tenda', 'meja', 'gerobak'];
+
+export { hexWarnaBooth as warnaBooth };
 
 export function templateBooth(template) {
   const t = String(template || '').toLowerCase();

@@ -8,7 +8,7 @@
 //   - 4 acara: Terbit (pendaftaran buka), Draf, Selesai, Dibatalkan
 //   - Pengajuan di semua status, bukti bayar, desain booth, evaluasi,
 //     feedback, pembatasan, dan laporan lintas acara.
-// Setiap kali dijalankan, acara demo lama (slug "demo-...") dihapus dulu.
+// Setiap kali dijalankan, hanya 4 acara di SLUG_DEMO yang dihapus lalu dibuat ulang.
 //
 // Catatan: insert banyak baris sekaligus -> setiap baris HARUS punya kolom yang sama,
 // karena kolom yang tidak ditulis diisi null (bukan default).
@@ -23,6 +23,16 @@ if (!URL || !KEY) throw new Error('NEXT_PUBLIC_SUPABASE_URL dan SUPABASE_SECRET_
 if (!PASSWORD || PASSWORD.length < 10) throw new Error('Isi SEED_PASSWORD (minimal 10 karakter) di .env.local')
 
 const db = createClient(URL, KEY, { auth: { persistSession: false, autoRefreshToken: false } })
+// Harus sama dengan slug yang dibuat di bawah. Jangan memakai pola "demo-%":
+// acara asli yang slug-nya kebetulan diawali "demo-" bisa ikut terhapus.
+const SLUG_DEMO = [
+  'demo-bazar-kampus-2027',
+  'demo-festival-seni-2027',
+  'demo-pekan-kuliner-2026',
+  'demo-bazar-ramadan-2027',
+]
+// Kunci warna booth yang dipakai seed (lihat lib/palet.js)
+const WARNA_BOOTH = { emas: '#C9A97A', marun: '#8B3A3A' }
 const BUCKETS = ['denah', 'proposal', 'bukti-bayar', 'bukti-refund', 'booth-assets', 'dokumen-acara']
 
 // ---------------------------------------------------------------- utilitas
@@ -173,7 +183,7 @@ async function siapkanAkun() {
 
 // ---------------------------------------------------------------- bersihkan
 async function bersihkan() {
-  const lama = cek(await db.from('events').select('id').like('slug', 'demo-%'), 'cari acara demo')
+  const lama = cek(await db.from('events').select('id').in('slug', SLUG_DEMO), 'cari acara demo')
   const ids = lama.map((e) => e.id)
   if (!ids.length) return
   for (const b of BUCKETS) for (const ev of ids) await hapusFolder(b, ev)
@@ -333,7 +343,7 @@ async function buatPengajuan(id, acara, p) {
   }
 
   if (p.desain) {
-    const logo = await unggah('booth-assets', `${acara.evId}/${appId}/logo-1.png`, gambarLogo(p.desain.warna), 'image/png')
+    const logo = await unggah('booth-assets', `${acara.evId}/${appId}/logo-1.png`, gambarLogo(WARNA_BOOTH[p.desain.warna]), 'image/png')
     cek(
       await db.from('booth_designs').insert({
         application_id: appId,
@@ -374,8 +384,8 @@ async function main() {
   })
   const bazarApps = {}
   for (const p of [
-    { tenant: 'tenant1', booth: 'A1', usaha: 'Es Kopi Rindu', kategori: 'Minuman', status: 'confirmed', desain: { template: 'tenda', warna: '#C9A97A', papan: 'Es Kopi Rindu' } },
-    { tenant: 'tenant2', booth: 'A2', usaha: 'Dimsum Mas Andi', kategori: 'Makanan', status: 'confirmed', desain: { template: 'gerobak', warna: '#8B3A3A', papan: 'Dimsum Mas Andi' } },
+    { tenant: 'tenant1', booth: 'A1', usaha: 'Es Kopi Rindu', kategori: 'Minuman', status: 'confirmed', desain: { template: 'tenda', warna: 'emas', papan: 'Es Kopi Rindu' } },
+    { tenant: 'tenant2', booth: 'A2', usaha: 'Dimsum Mas Andi', kategori: 'Makanan', status: 'confirmed', desain: { template: 'gerobak', warna: 'marun', papan: 'Dimsum Mas Andi' } },
     { tenant: 'tenant3', booth: 'B1', usaha: 'Rajut Maya', kategori: 'Kerajinan', status: 'payment_review', buktiDitolak: true },
     { tenant: 'tenant4', booth: 'B2', usaha: 'Seblak Yoga', kategori: 'Makanan', status: 'awaiting_payment' },
     { tenant: 'tenant5', booth: 'A3', usaha: 'Thai Tea Putri', kategori: 'Minuman', status: 'submitted' },

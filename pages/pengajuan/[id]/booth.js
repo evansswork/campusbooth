@@ -5,10 +5,12 @@ import { useRef, useState } from 'react'
 import Layout from '@/components/Layout'
 import { Alert, Badge, Button, Card, Eyebrow, Field, Icon, Input } from '@/components/ui'
 import { createClient } from '@/lib/supabase/component'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 import { BUCKET, PATH, cekFile, linkPublik } from '@/lib/storage'
 import { tanggalPendek, ukuranFile } from '@/lib/format'
 import { inisialNama } from '@/lib/label'
+import { PALET_BOOTH, hexWarnaBooth, kunciWarnaBooth } from '@/lib/palet'
 
 const TEMPLATE = [
   { id: 'tenda', label: 'Tenda', icon: 'tent' },
@@ -16,36 +18,23 @@ const TEMPLATE = [
   { id: 'gerobak', label: 'Gerobak', icon: 'box' },
 ]
 
-// 8 warna utama sesuai D07 + kompatibel dengan nilai warna seed (#C9A97A, #8B3A3A, dll)
-const PALET = [
-  '#8F6D3F', // Cokelat kopi / kayu (utama di D07)
-  '#D94B4B', // Merah bata
-  '#E86A28', // Oranye senja
-  '#DF9F1F', // Kuning kunyit
-  '#2F945A', // Hijau daun
-  '#238380', // Toska gelap
-  '#3366CC', // Biru kobalt
-  '#8656C8', // Ungu anggur
-  '#C9A97A', // Champagne emas
-  '#8B3A3A', // Marun
-]
-
 export async function getServerSideProps(context) {
   const auth = await requireUser(context)
   if (auth.redirect) return auth
 
-  const { data: app } = await auth.supabase
+  const appRes = await auth.supabase
     .from('applications')
     .select('id, event_id, status, business_name, events(name, slug, start_date, status), booths(code), booth_designs(*)')
     .eq('id', context.params.id)
     .maybeSingle()
+  const app = dataWajib(appRes, 'pengajuan')
 
   if (!app) return { notFound: true }
   return { props: { app, serverNow: Date.now() } }
 }
 
 function PratinjauBooth({ template, color, logo, teks, kodeBooth, mode = '3d', inisial }) {
-  const warnaUtama = color && color !== 'default' ? color : PALET[0]
+  const warnaUtama = hexWarnaBooth(color)
 
   if (mode === 'atas') {
     return (
@@ -228,9 +217,8 @@ export default function AturBooth({ app, serverNow }) {
   const booth = Array.isArray(app.booths) ? app.booths[0] : app.booths
   const awal = (Array.isArray(app.booth_designs) ? app.booth_designs[0] : app.booth_designs) || {}
 
-  const warnaAwal = awal.color && awal.color !== 'default' ? awal.color : PALET[0]
   const [template, setTemplate] = useState(awal.template || 'tenda')
-  const [color, setColor] = useState(warnaAwal)
+  const [color, setColor] = useState(kunciWarnaBooth(awal.color))
   const [teks, setTeks] = useState(awal.sign_text ?? app.business_name.slice(0, 30))
   const [file, setFile] = useState(null)
   const [logoPathAktif, setLogoPathAktif] = useState(awal.reset_at ? null : awal.logo_path || null)
@@ -247,10 +235,6 @@ export default function AturBooth({ app, serverNow }) {
   const tutup = (serverNow ?? 0) > h1.getTime() || ev.status !== 'published'
   const bolehSimpan = !tutup && app.status === 'confirmed'
 
-  const paletTampil = PALET.some((p) => p.toLowerCase() === color.toLowerCase())
-    ? PALET
-    : [color, ...PALET]
-
   function pilihFile(e) {
     const f = e.target.files?.[0] ?? null
     if (!f) return
@@ -266,7 +250,7 @@ export default function AturBooth({ app, serverNow }) {
 
   function aturUlangForm() {
     setTemplate('tenda')
-    setColor(PALET[0])
+    setColor(PALET_BOOTH[0].kunci)
     setTeks(app.business_name.slice(0, 30))
     setFile(null)
     setLogoPathAktif(null)
@@ -411,17 +395,17 @@ export default function AturBooth({ app, serverNow }) {
               <div>
                 <p className="mb-2.5 text-sm font-semibold text-ink">Warna utama</p>
                 <div className="flex flex-wrap gap-2.5">
-                  {paletTampil.map((c) => {
-                    const aktif = color.toLowerCase() === c.toLowerCase()
+                  {PALET_BOOTH.map((p) => {
+                    const aktif = color === p.kunci
                     return (
                       <button
-                        key={c}
+                        key={p.kunci}
                         type="button"
                         disabled={!bolehSimpan}
-                        onClick={() => setColor(c)}
-                        aria-label={`Pilih warna ${c}`}
+                        onClick={() => setColor(p.kunci)}
+                        aria-label={`Pilih warna ${p.label}`}
                         aria-pressed={aktif}
-                        style={{ backgroundColor: c }}
+                        style={{ backgroundColor: p.hex }}
                         className={`h-9 w-9 rounded-full transition ${
                           aktif
                             ? 'scale-110 ring-2 ring-ink ring-offset-2 ring-offset-surface'

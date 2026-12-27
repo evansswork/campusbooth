@@ -8,6 +8,7 @@ import { Badge, BoothChip, ButtonLink, Eyebrow, Icon, Reveal, SegmentedTabs, Sta
 import { createClient } from '@/lib/supabase/server'
 import { rupiah } from '@/lib/format'
 import { labelFasilitas, linkWa, STATUS_BOOTH } from '@/lib/label'
+import { hexWarnaBooth } from '@/lib/palet'
 
 const FAQ = [
   {
@@ -352,7 +353,7 @@ export default function Beranda({ acara, semuaBooth }) {
                         {boothDipilih.design_color && (
                           <span
                             className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15"
-                            style={{ backgroundColor: boothDipilih.design_color }}
+                            style={{ backgroundColor: hexWarnaBooth(boothDipilih.design_color) }}
                           />
                         )}
                         <span className="text-[#6E675C]">Ditempati:</span>
