@@ -190,10 +190,7 @@ export function FormAjukan({
       return
     }
 
-    const idBaru = data?.id || ''
-    router.push(
-      `/pengajuan/terkirim?id=${encodeURIComponent(idBaru)}&usaha=${encodeURIComponent(namaUsaha.trim())}&booth=${encodeURIComponent(booth.code)}&harga=${booth.price}&slug=${encodeURIComponent(acara.slug)}`
-    )
+    router.push(`/pengajuan/terkirim?id=${encodeURIComponent(data?.id || '')}`)
   }
 
   const daftarGalat = Object.values(errField).filter(Boolean)

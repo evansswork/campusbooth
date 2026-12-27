@@ -1,5 +1,4 @@
 // D19 & M06 · Pengajuan terkirim (Konfirmasi pengiriman proposal).
-import { useRouter } from 'next/router'
 import Layout from '@/components/Layout'
 import { ButtonLink, Card, Eyebrow, Icon } from '@/components/ui'
 import { dataWajib } from '@/lib/supabase/hasil'
@@ -10,28 +9,36 @@ export async function getServerSideProps(context) {
   const auth = await requireUser(context)
   if (auth.redirect) return auth
 
-  let app = null
-  if (context.query.id) {
-    const appRes = await auth.supabase
-      .from('applications')
-      .select('id, business_name, price_snapshot, created_at, events(name, slug), booths(code)')
-      .eq('id', context.query.id)
-      .maybeSingle()
-    app = dataWajib(appRes, 'pengajuan')
+  // Semua isi halaman dari database. Bila pengajuannya tidak ada atau sudah diputuskan,
+  // Pengajuan Saya menampilkan status yang sebenarnya.
+  const { id } = context.query
+  const app =
+    typeof id === 'string'
+      ? dataWajib(
+          await auth.supabase
+            .from('applications')
+            .select('id, status, business_name, price_snapshot, created_at, events(name, slug), booths(code)')
+            .eq('id', id)
+            .eq('tenant_id', auth.claims.sub)
+            .maybeSingle(),
+          'pengajuan'
+        )
+      : null
+  if (app?.status !== 'submitted') {
+    return { redirect: { destination: '/pengajuan', permanent: false } }
   }
   return { props: { app } }
 }
 
 export default function PengajuanTerkirim({ app }) {
-  const router = useRouter()
-  const ev = app?.events ? (Array.isArray(app.events) ? app.events[0] : app.events) : null
-  const boothObj = app?.booths ? (Array.isArray(app.booths) ? app.booths[0] : app.booths) : null
+  const ev = Array.isArray(app.events) ? app.events[0] : app.events
+  const boothObj = Array.isArray(app.booths) ? app.booths[0] : app.booths
 
-  const usaha = app?.business_name || router.query.usaha || 'Usahamu'
-  const kode = boothObj?.code || router.query.booth || 'pilihanmu'
-  const harga = app?.price_snapshot ?? (router.query.harga ? Number(router.query.harga) : null)
-  const slug = ev?.slug || router.query.slug || ''
-  const waktu = app?.created_at ? tanggalJam(app.created_at) : 'Baru saja dikirim'
+  const usaha = app.business_name
+  const kode = boothObj?.code || ''
+  const harga = app.price_snapshot
+  const slug = ev?.slug || ''
+  const waktu = tanggalJam(app.created_at)
 
   return (
     <Layout title="Pengajuan terkirim">

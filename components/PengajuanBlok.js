@@ -13,8 +13,9 @@ import {
   StatusBadge,
   StepTracker,
 } from '@/components/ui'
+import { bukaFileSementara } from '@/components/ketua/fileSementara'
 import { createClient } from '@/lib/supabase/component'
-import { BUCKET, PATH, cekFile, linkSementara } from '@/lib/storage'
+import { BUCKET, PATH, cekFile } from '@/lib/storage'
 import { rupiah, tanggal, tanggalJam, tanggalPendek, ukuranFile, ukuranMeter } from '@/lib/format'
 import { KETENTUAN } from '@/lib/ketentuan'
 import { labelFasilitas, linkWa, STATUS_BUKTI } from '@/lib/label'
@@ -31,13 +32,10 @@ export function ukuranBoothDariEmbed(booth, event) {
   )
 }
 
-export async function bukaFilePrivat(bucket, path, setGalat) {
-  try {
-    const url = await linkSementara(createClient(), bucket, path)
-    window.open(url, '_blank', 'noopener,noreferrer')
-  } catch (e) {
-    setGalat?.(e.message)
-  }
+export function bukaFilePrivat(bucket, path, setGalat) {
+  return bukaFileSementara(createClient(), bucket, path, {
+    onGalat: (e) => setGalat?.(e.message),
+  })
 }
 
 export function useWaktuSekarang(intervalMs = 30000) {
@@ -833,7 +831,7 @@ export function BlokRefund({ app, segar }) {
           </div>
 
           <p className="text-xs text-muted">
-            Data rekening hanya diminta saat refund dan hanya terlihat oleh Ketua Acara.
+            Data rekening hanya diminta saat refund dan hanya terlihat oleh kamu, Ketua Acara, panitia verifikasi pembayaran, dan Superadmin.
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
