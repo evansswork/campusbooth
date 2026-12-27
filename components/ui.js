@@ -159,12 +159,13 @@ export function LogoMark({ size = 24, className = '' }) {
   )
 }
 
-export function Logo({ markOnly = false, size = 24, className = '' }) {
+// `ringkas`: mengecil di layar mobile, dipakai di header yang tempatnya sempit.
+export function Logo({ markOnly = false, size = 24, ringkas = false, className = '' }) {
   return (
-    <span className={`inline-flex items-center gap-2.5 select-none ${className}`}>
-      <LogoMark size={size} />
+    <span className={`inline-flex items-center whitespace-nowrap select-none ${ringkas ? 'gap-1.5 sm:gap-2.5' : 'gap-2.5'} ${className}`}>
+      <LogoMark size={size} className={ringkas ? 'h-[18px] w-[18px] sm:h-6 sm:w-6' : ''} />
       {!markOnly && (
-        <span className="font-display text-[15px] tracking-[0.14em] text-ink uppercase">
+        <span className={`font-display text-ink uppercase ${ringkas ? 'text-[11px] tracking-[0.04em] sm:text-[15px] sm:tracking-[0.14em]' : 'text-[15px] tracking-[0.14em]'}`}>
           <span className="font-medium">CAMPUS</span>
           <span className="font-extrabold">BOOTH</span>
         </span>

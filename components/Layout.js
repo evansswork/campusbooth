@@ -148,18 +148,18 @@ export default function Layout({
 
       {/* Top Navigation Bar (Figma 01 · Design System, D03, D21, D25) */}
       <header className="sticky top-0 z-40 border-b border-line bg-bg/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-8">
-            <Link href="/" className="rounded-lg py-1">
-              <Logo />
+        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
+          <div className="flex shrink-0 items-center gap-5 lg:gap-6 xl:gap-8">
+            <Link href="/" className="shrink-0 rounded-lg py-1 whitespace-nowrap">
+              <Logo ringkas />
             </Link>
-            <nav className="hidden items-center gap-6 md:flex" aria-label="Navigasi utama">
+            <nav className="hidden items-center gap-4 min-[54rem]:flex lg:gap-5 xl:gap-6" aria-label="Navigasi utama">
               {linkKiri.map((m) => (
                 <Link
                   key={m.href}
                   href={m.href}
                   data-aktif={m.aktif}
-                  className={`cb-link-underline text-sm transition-colors duration-300 ${
+                  className={`cb-link-underline shrink-0 text-sm whitespace-nowrap transition-colors duration-300 ${
                     m.aktif ? 'font-semibold text-primary' : 'text-ink-2 hover:text-ink'
                   }`}
                 >
@@ -170,13 +170,13 @@ export default function Layout({
           </div>
 
           {/* Kanan */}
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
             {user === null && (
               <>
-                <ButtonLink href="/masuk" varian="secondary" size="sm" className="px-4">
+                <ButtonLink href="/masuk" varian="secondary" size="sm" className="shrink-0 px-2.5 text-xs whitespace-nowrap sm:px-4 sm:text-sm">
                   Masuk
                 </ButtonLink>
-                <ButtonLink href="/daftar" varian="primary" size="sm" className="hidden px-4 sm:inline-flex">
+                <ButtonLink href="/daftar" varian="primary" size="sm" className="shrink-0 px-2.5 text-xs whitespace-nowrap sm:px-4 sm:text-sm">
                   Buat akun
                 </ButtonLink>
               </>
@@ -188,10 +188,12 @@ export default function Layout({
                 {punyaPeranPengelola && (
                   <Link
                     href={isSuperadmin ? '/superadmin/akun' : '/ketua'}
-                    className="cb-press hidden items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-ink-2 hover:bg-surface hover:text-ink lg:inline-flex"
+                    aria-label={isSuperadmin ? 'Panel Superadmin' : 'Dashboard acara'}
+                    title={isSuperadmin ? 'Panel Superadmin' : 'Dashboard acara'}
+                    className="cb-press hidden shrink-0 items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-medium whitespace-nowrap text-ink-2 hover:bg-surface hover:text-ink min-[54rem]:inline-flex"
                   >
                     <Icon name="grid" size={16} />
-                    <span>{isSuperadmin ? 'Panel Superadmin' : 'Dashboard acara'}</span>
+                    <span className="hidden xl:inline">{isSuperadmin ? 'Panel Superadmin' : 'Dashboard acara'}</span>
                   </Link>
                 )}
 
@@ -199,7 +201,7 @@ export default function Layout({
                 {!isSuperadmin && (
                   <Link
                     href="/pengajuan"
-                    className={`cb-press inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-medium sm:px-3 ${
+                    className={`cb-press inline-flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-medium whitespace-nowrap sm:px-3 ${
                       router.pathname.startsWith('/pengajuan')
                         ? 'bg-surface text-primary'
                         : 'text-ink-2 hover:bg-surface hover:text-ink'
@@ -207,12 +209,12 @@ export default function Layout({
                     aria-label="Pengajuan Saya"
                   >
                     <Icon name="file" size={17} />
-                    <span className="hidden sm:inline">Pengajuan Saya</span>
+                    <span className="hidden sm:inline min-[54rem]:hidden lg:inline">Pengajuan Saya</span>
                   </Link>
                 )}
 
                 {/* Lonceng Notifikasi + Popover (D21) */}
-                <div className="relative" ref={notifRef}>
+                <div className="relative shrink-0" ref={notifRef}>
                   <button
                     type="button"
                     onClick={() =>
@@ -327,7 +329,7 @@ export default function Layout({
                 </div>
 
                 {/* Avatar Inisial + Dropdown Menu Akun & Pindah Peran (D25) */}
-                <div className="relative" ref={akunRef}>
+                <div className="relative shrink-0" ref={akunRef}>
                   <button
                     type="button"
                     onClick={() =>
@@ -430,7 +432,7 @@ export default function Layout({
 
       {/* Main Content */}
       <main
-        className={`cb-page-in flex-1 pb-24 md:pb-12 ${
+        className={`cb-page-in flex-1 pb-24 min-[54rem]:pb-12 ${
           tanpaPadding ? '' : `mx-auto w-full ${lebar} px-4 py-8 sm:px-6 lg:px-8`
         }`}
       >
@@ -439,7 +441,7 @@ export default function Layout({
 
       {/* Footer Desktop */}
       {!sembunyikanFooter && (
-        <footer className="border-t border-line bg-bg pb-20 md:pb-0">
+        <footer className="border-t border-line bg-bg pb-20 min-[54rem]:pb-0">
           <div className="mx-auto flex max-w-[1280px] flex-col items-center justify-between gap-4 px-4 py-7 text-xs text-muted sm:flex-row sm:px-6 lg:px-8">
             <p>© 2027 CampusBooth · Sistem penyewaan booth acara kampus</p>
             <div className="flex flex-wrap items-center gap-5">
@@ -452,10 +454,10 @@ export default function Layout({
         </footer>
       )}
 
-      {/* Mobile Fixed 4-Tab Bar (Figma M03, M04, M08 · < 768px) */}
+      {/* Mobile Fixed 4-Tab Bar (Figma M03, M04, M08 · < 864px, tepat sebelum menu atas tidak muat satu baris) */}
       <nav
         aria-label="Navigasi bawah"
-        className="fixed right-0 bottom-0 left-0 z-40 border-t border-line bg-[#131312]/95 px-2 py-2 backdrop-blur md:hidden"
+        className="fixed right-0 bottom-0 left-0 z-40 border-t border-line bg-[#131312]/95 px-2 py-2 backdrop-blur min-[54rem]:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
           {[
@@ -493,7 +495,7 @@ export default function Layout({
                   </span>
                 )}
               </span>
-              <span className={`text-[11px] font-medium ${tab.aktif ? 'text-primary' : 'text-muted'}`}>
+              <span className={`text-[11px] font-medium whitespace-nowrap ${tab.aktif ? 'text-primary' : 'text-muted'}`}>
                 {tab.label}
               </span>
             </Link>
