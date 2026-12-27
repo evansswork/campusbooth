@@ -1,4 +1,5 @@
 // HALAMAN TES: hanya bisa dibuka kalau sudah login (dicek di server).
+import Link from 'next/link'
 import { requireUser } from '@/lib/supabase/require-user'
 
 export async function getServerSideProps(context) {
@@ -16,7 +17,7 @@ export default function Terlindungi({ email, nama }) {
       <h1>Halaman terlindungi ✅</h1>
       <p>Login sebagai: {email}</p>
       <p>Nama di profiles: {nama}</p>
-      <a href="/dev/login">Kembali</a>
+      <Link href="/dev/login">Kembali</Link>
     </main>
   )
 }

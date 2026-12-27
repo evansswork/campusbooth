@@ -1,4 +1,5 @@
 // HALAMAN TES BACKEND (404 di production). Hapus setelah halaman /masuk asli jadi.
+import Link from 'next/link'
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/component'
 
@@ -39,7 +40,7 @@ export default function DevLogin() {
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
         <button onClick={cekWhoami}>Cek /api/whoami</button>
         <button onClick={keluar}>Keluar</button>
-        <a href="/dev/terlindungi">Buka halaman terlindungi</a>
+        <Link href="/dev/terlindungi">Buka halaman terlindungi</Link>
       </div>
       <pre style={{ background: '#111', color: '#0f0', padding: 12, marginTop: 16, whiteSpace: 'pre-wrap' }}>{hasil}</pre>
     </main>
