@@ -267,7 +267,7 @@ export function FormAjukan({
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <Field label="Nama usaha" error={errField.nama}>
                   <Input
-                    placeholder="Es Kopi Rindu"
+                    placeholder="Contoh: Kedai Kopi Nusantara"
                     value={namaUsaha}
                     error={Boolean(errField.nama)}
                     onChange={ubah('nama')}
@@ -295,7 +295,7 @@ export function FormAjukan({
                     <Textarea
                       rows={3}
                       maxLength={300}
-                      placeholder="Ceritakan produkmu dalam 1–2 kalimat, kisaran harga, dan kebutuhan khusus…"
+                      placeholder="Jelaskan produk yang dijual, kisaran harga, dan kebutuhan khusus booth, misalnya daya listrik."
                       value={f.deskripsi}
                       error={Boolean(errField.deskripsi)}
                       onChange={ubah('deskripsi')}
@@ -312,7 +312,7 @@ export function FormAjukan({
                 <Field label="Nomor WhatsApp" error={errField.wa}>
                   <Input
                     type="tel"
-                    placeholder="0857-0000-4321"
+                    placeholder="Contoh: 0812-3456-7890"
                     value={f.wa}
                     error={Boolean(errField.wa)}
                     onChange={ubah('wa')}
