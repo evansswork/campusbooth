@@ -20,7 +20,7 @@ export function useUser() {
 
 function useNavData(user) {
   const uid = user?.id ?? null
-  const [state, setState] = useState({ uid: null, profil: null, memberships: [], notifs: [], dibaca: {} })
+  const [state, setState] = useState({ uid: null, profil: null, memberships: [], notifs: [], dibaca: {}, galat: false })
 
   useEffect(() => {
     if (!uid) return
@@ -40,6 +40,8 @@ function useNavData(user) {
         .limit(12),
     ]).then(([profRes, memRes, appRes]) => {
       if (!aktif) return
+      const gagal = profRes.error || memRes.error || appRes.error
+      if (gagal) console.error('Gagal memuat menu akun:', gagal.message)
       const memberships = memRes.data ?? []
       const notifs = susunNotifikasi({ applications: appRes.data ?? [], memberships })
       setState({
@@ -48,6 +50,7 @@ function useNavData(user) {
         memberships,
         notifs,
         dibaca: ambilNotifDibaca(),
+        galat: Boolean(gagal),
       })
     })
     return () => {
@@ -72,7 +75,7 @@ function useNavData(user) {
     })
   }, [])
 
-  const kosong = { profil: null, memberships: [], notifs: [], dibaca: {} }
+  const kosong = { profil: null, memberships: [], notifs: [], dibaca: {}, galat: false }
   const aktifState = uid && state.uid === uid ? state : kosong
   return { ...aktifState, tandaiSemua, tandaiSatu }
 }
@@ -94,7 +97,7 @@ export default function Layout({
 }) {
   const router = useRouter()
   const user = useUser()
-  const { profil, memberships, notifs, dibaca, tandaiSemua, tandaiSatu } = useNavData(user)
+  const { profil, memberships, notifs, dibaca, galat: galatMenu, tandaiSemua, tandaiSatu } = useNavData(user)
   const [panelTerbuka, setPanelTerbuka] = useState({ jenis: null, path: '' })
   const notifRef = useRef(null)
   const akunRef = useRef(null)
@@ -192,8 +195,8 @@ export default function Layout({
                   </Link>
                 )}
 
-                {/* Pengajuan Saya (khusus Tenant biasa) */}
-                {!punyaPeranPengelola && (
+                {/* Pengajuan Saya: Ketua dan panitia juga bisa jadi tenant di acara lain */}
+                {!isSuperadmin && (
                   <Link
                     href="/pengajuan"
                     className={`cb-press inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-medium sm:px-3 ${
@@ -250,7 +253,11 @@ export default function Layout({
                       </div>
 
                       {notifs.length === 0 ? (
-                        <p className="px-4 py-8 text-center text-xs text-muted">Belum ada aktivitas pengajuan atau peran.</p>
+                        <p className="px-4 py-8 text-center text-xs text-muted">
+                          {galatMenu
+                            ? 'Notifikasi dan peranmu belum bisa dimuat. Muat ulang halaman ini.'
+                            : 'Belum ada aktivitas pengajuan atau peran.'}
+                        </p>
                       ) : (
                         <div className="max-h-96 overflow-y-auto">
                           {hariIni.length > 0 && (
@@ -381,7 +388,7 @@ export default function Layout({
                           )
                         })}
 
-                        {!punyaPeranPengelola && (
+                        {!isSuperadmin && (
                           <Link
                             href="/pengajuan"
                             className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-surface-2"

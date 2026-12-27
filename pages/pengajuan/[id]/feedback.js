@@ -17,6 +17,7 @@ import {
 } from '@/components/ui'
 import { satu, ukuranBoothDariEmbed } from '@/components/PengajuanBlok'
 import { createClient } from '@/lib/supabase/component'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 
 const SKALA_KERAMAIAN = [
@@ -31,13 +32,14 @@ export async function getServerSideProps(context) {
   const auth = await requireUser(context)
   if (auth.redirect) return auth
 
-  const { data: app } = await auth.supabase
+  const appRes = await auth.supabase
     .from('applications')
     .select(
       'id, event_id, status, business_name, events(name, slug, start_date, end_date, status, area_width_m, area_length_m), booths(code, w_pct, h_pct), event_feedback(*)'
     )
     .eq('id', context.params.id)
     .maybeSingle()
+  const app = dataWajib(appRes, 'pengajuan')
 
   if (!app) return { notFound: true }
   return { props: { app } }

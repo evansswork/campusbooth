@@ -27,6 +27,7 @@ import {
   useWaktuSekarang,
 } from '@/components/PengajuanBlok'
 import { createClient } from '@/lib/supabase/component'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 import { BUCKET } from '@/lib/storage'
 import { rupiah, tanggalJam, tanggalPendek } from '@/lib/format'
@@ -54,14 +55,14 @@ export async function getServerSideProps(context) {
       .limit(2),
   ])
 
-  const acaraBuka = acaraBukaRes.data ?? []
+  const acaraBuka = dataWajib(acaraBukaRes, 'acara yang buka') ?? []
   let ketersediaanAcara = {}
   if (acaraBuka.length > 0) {
-    const { data: bs } = await auth.supabase
+    const boothRes = await auth.supabase
       .from('public_booth_status')
       .select('event_id, status')
       .in('event_id', acaraBuka.map((e) => e.id))
-    for (const b of bs || []) {
+    for (const b of dataWajib(boothRes, 'status booth') || []) {
       if (b.status === 'available') {
         ketersediaanAcara[b.event_id] = (ketersediaanAcara[b.event_id] || 0) + 1
       }
@@ -70,9 +71,9 @@ export async function getServerSideProps(context) {
 
   return {
     props: {
-      awal: appsRes.data ?? [],
+      awal: dataWajib(appsRes, 'pengajuan') ?? [],
       userId: uid,
-      namaPemilik: profRes.data?.full_name || auth.claims.user_metadata?.full_name || '',
+      namaPemilik: dataWajib(profRes, 'profil')?.full_name || auth.claims.user_metadata?.full_name || '',
       emailPemilik: auth.claims.email || '',
       acaraBuka,
       ketersediaanAcara,
@@ -447,14 +448,16 @@ export default function PengajuanSaya({
 }) {
   const router = useRouter()
   const [apps, setApps] = useState(awal)
+  const [galatSegar, setGalatSegar] = useState(false)
   const [tabFilter, setTabFilter] = useState('semua') // 'semua' | 'aktif' | 'riwayat'
 
   const segar = useCallback(async () => {
-    const { data } = await createClient()
+    const { data, error } = await createClient()
       .from('applications')
       .select(SELECT_PENGAJUAN)
       .eq('tenant_id', userId)
       .order('created_at', { ascending: false })
+    setGalatSegar(Boolean(error))
     if (data) setApps(data)
   }, [userId])
 
@@ -577,6 +580,11 @@ export default function PengajuanSaya({
         </div>
       </div>
 
+      {galatSegar && (
+        <Alert warna="warn" className="mt-5">
+          Status terbaru belum bisa dimuat. Yang tampil adalah data terakhir, muat ulang halaman untuk mencoba lagi.
+        </Alert>
+      )}
       {router.query.baru && (
         <div className="mt-5">
           <Alert warna="ok" judul="Pengajuan berhasil dikirim">

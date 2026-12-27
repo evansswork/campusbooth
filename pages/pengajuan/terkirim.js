@@ -2,6 +2,7 @@
 import { useRouter } from 'next/router'
 import Layout from '@/components/Layout'
 import { ButtonLink, Card, Eyebrow, Icon } from '@/components/ui'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 import { rupiah, tanggalJam } from '@/lib/format'
 
@@ -11,12 +12,12 @@ export async function getServerSideProps(context) {
 
   let app = null
   if (context.query.id) {
-    const { data } = await auth.supabase
+    const appRes = await auth.supabase
       .from('applications')
       .select('id, business_name, price_snapshot, created_at, events(name, slug), booths(code)')
       .eq('id', context.query.id)
       .maybeSingle()
-    app = data
+    app = dataWajib(appRes, 'pengajuan')
   }
   return { props: { app } }
 }

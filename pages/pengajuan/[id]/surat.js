@@ -3,23 +3,29 @@ import Link from 'next/link'
 import Layout from '@/components/Layout'
 import { Alert, ButtonLink, Card, Eyebrow, Icon } from '@/components/ui'
 import { BlokSuratKonfirmasi, SELECT_PENGAJUAN, satu } from '@/components/PengajuanBlok'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 
 export async function getServerSideProps(context) {
   const auth = await requireUser(context)
   if (auth.redirect) return auth
 
-  const [appRes, profRes] = await Promise.all([
-    auth.supabase.from('applications').select(SELECT_PENGAJUAN).eq('id', context.params.id).maybeSingle(),
-    auth.supabase.from('profiles').select('full_name').eq('id', auth.claims.sub).maybeSingle(),
-  ])
+  const appRes = await auth.supabase
+    .from('applications')
+    .select(SELECT_PENGAJUAN)
+    .eq('id', context.params.id)
+    .maybeSingle()
+  const app = dataWajib(appRes, 'pengajuan')
+  if (!app) return { notFound: true }
 
-  if (!appRes.data) return { notFound: true }
+  // Ketua dan panitia verifikasi juga bisa membuka halaman ini, jadi nama di surat
+  // diambil dari tenant pemilik pengajuan, bukan dari akun yang sedang login.
+  const profRes = await auth.supabase.from('profiles').select('full_name').eq('id', app.tenant_id).maybeSingle()
   return {
     props: {
-      app: appRes.data,
-      namaPemilik: profRes.data?.full_name || auth.claims.user_metadata?.full_name || '',
-      emailPemilik: auth.claims.email || '',
+      app,
+      namaPemilik: dataWajib(profRes, 'profil tenant')?.full_name || '',
+      emailPemilik: app.tenant_id === auth.claims.sub ? auth.claims.email || '' : '',
     },
   }
 }

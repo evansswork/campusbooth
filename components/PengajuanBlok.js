@@ -15,7 +15,7 @@ import {
 } from '@/components/ui'
 import { createClient } from '@/lib/supabase/component'
 import { BUCKET, PATH, cekFile, linkSementara } from '@/lib/storage'
-import { rupiah, tanggal, tanggalJam, tanggalPendek, ukuranFile } from '@/lib/format'
+import { rupiah, tanggal, tanggalJam, tanggalPendek, ukuranFile, ukuranMeter } from '@/lib/format'
 import { KETENTUAN } from '@/lib/ketentuan'
 import { labelFasilitas, linkWa, STATUS_BUKTI } from '@/lib/label'
 
@@ -25,13 +25,10 @@ export const SELECT_PENGAJUAN =
 export const satu = (x) => (Array.isArray(x) ? x[0] : x)
 
 export function ukuranBoothDariEmbed(booth, event) {
-  if (booth?.w_pct != null && booth?.h_pct != null && event?.area_width_m && event?.area_length_m) {
-    const w = +((Number(booth.w_pct) / 100) * Number(event.area_width_m)).toFixed(1)
-    const l = +((Number(booth.h_pct) / 100) * Number(event.area_length_m)).toFixed(1)
-    const fmt = (n) => (Number.isInteger(n) ? String(n) : String(n).replace('.', ','))
-    return `${fmt(w)}×${fmt(l)} m`
-  }
-  return '3×3 m'
+  return ukuranMeter(
+    (Number(booth?.w_pct) / 100) * Number(event?.area_width_m),
+    (Number(booth?.h_pct) / 100) * Number(event?.area_length_m)
+  )
 }
 
 export async function bukaFilePrivat(bucket, path, setGalat) {
@@ -424,6 +421,7 @@ export function BlokSuratKonfirmasi({ app, namaPemilik = '', emailPemilik = '' }
   const fb = satu(app.event_feedback)
 
   const [pesan, setPesan] = useState(null)
+  const [emailTerkirim, setEmailTerkirim] = useState(Boolean(app.letter_emailed_at))
   const [loading, setLoading] = useState(false)
   const [disalin, setDisalin] = useState(false)
 
@@ -437,8 +435,14 @@ export function BlokSuratKonfirmasi({ app, namaPemilik = '', emailPemilik = '' }
   async function kirimUlang() {
     setLoading(true)
     setPesan(null)
-    const r = await fetch(`/api/letters/${app.id}/resend`, { method: 'POST' })
-    setLoading(false)
+    let r
+    try {
+      r = await fetch(`/api/letters/${app.id}/resend`, { method: 'POST' })
+    } catch {
+      return setPesan({ warna: 'bad', teks: 'Tidak bisa menghubungi server. Periksa koneksi internetmu, lalu coba lagi.' })
+    } finally {
+      setLoading(false)
+    }
     if (r.status === 429) {
       return setPesan({
         warna: 'warn',
@@ -449,6 +453,7 @@ export function BlokSuratKonfirmasi({ app, namaPemilik = '', emailPemilik = '' }
     if (!r.ok) {
       return setPesan({ warna: 'bad', teks: j.error || 'Gagal mengirim ulang email.' })
     }
+    setEmailTerkirim(true)
     setPesan({ warna: 'ok', teks: `Surat konfirmasi sudah dikirim ulang ke ${j.ke || 'email kamu'}.` })
   }
 
@@ -478,9 +483,9 @@ export function BlokSuratKonfirmasi({ app, namaPemilik = '', emailPemilik = '' }
         judul={`Booth ${booth?.code || ''} resmi milikmu untuk ${ev?.name || 'acara ini'}`}
       >
         {app.verified_at ? `Pembayaran diverifikasi ${tanggalJam(app.verified_at)}. ` : ''}
-        {emailPemilik
-          ? `Surat konfirmasi sudah dikirim ke ${emailPemilik}.`
-          : 'Surat konfirmasi resmi siap dilihat atau diunduh dalam format PDF.'}
+        {emailTerkirim
+          ? `Surat konfirmasi sudah dikirim ke ${emailPemilik || 'email tenant'}.`
+          : 'Surat konfirmasi belum terkirim ke email. Unduh PDF di bawah atau tekan Kirim ulang email.'}
       </Alert>
 
       {desain?.reset_at && (

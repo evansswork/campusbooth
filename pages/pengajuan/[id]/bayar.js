@@ -5,6 +5,7 @@ import Layout from '@/components/Layout'
 import { Alert, ButtonLink, Card, Eyebrow, Icon, StatusBadge } from '@/components/ui'
 import { BlokPembayaran, RiwayatBuktiBayar, SELECT_PENGAJUAN, satu } from '@/components/PengajuanBlok'
 import { createClient } from '@/lib/supabase/component'
+import { dataWajib } from '@/lib/supabase/hasil'
 import { requireUser } from '@/lib/supabase/require-user'
 import { STATUS_PENGAJUAN } from '@/lib/label'
 
@@ -12,11 +13,12 @@ export async function getServerSideProps(context) {
   const auth = await requireUser(context)
   if (auth.redirect) return auth
 
-  const { data: app } = await auth.supabase
+  const appRes = await auth.supabase
     .from('applications')
     .select(SELECT_PENGAJUAN)
     .eq('id', context.params.id)
     .maybeSingle()
+  const app = dataWajib(appRes, 'pengajuan')
 
   if (!app) return { notFound: true }
   return { props: { awal: app } }
@@ -24,15 +26,17 @@ export async function getServerSideProps(context) {
 
 export default function HalamanBayar({ awal }) {
   const [app, setApp] = useState(awal)
+  const [galatSegar, setGalatSegar] = useState(false)
   const ev = satu(app.events)
   const booth = satu(app.booths)
 
   const segar = useCallback(async () => {
-    const { data } = await createClient()
+    const { data, error } = await createClient()
       .from('applications')
       .select(SELECT_PENGAJUAN)
       .eq('id', app.id)
       .maybeSingle()
+    setGalatSegar(Boolean(error))
     if (data) setApp(data)
   }, [app.id])
 
@@ -55,6 +59,12 @@ export default function HalamanBayar({ awal }) {
         </div>
         <StatusBadge peta={STATUS_PENGAJUAN} status={app.status} />
       </div>
+
+      {galatSegar && (
+        <Alert warna="warn" className="mt-5">
+          Data tersimpan, tetapi status terbaru belum bisa dimuat. Muat ulang halaman ini.
+        </Alert>
+      )}
 
       <div className="mt-6">
         {app.status === 'awaiting_payment' ? (
