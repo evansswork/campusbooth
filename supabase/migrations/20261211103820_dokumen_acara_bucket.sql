@@ -8,4 +8,11 @@ on conflict (id) do nothing;
 
 -- Hilangkan peringatan Security Advisor: fungsi pemicu bawaan Supabase ini
 -- tidak perlu bisa dipanggil lewat API. Pemicunya tetap berjalan.
-revoke execute on function public.rls_auto_enable() from public, anon, authenticated;
+-- Di database baru fungsinya bisa belum ada, jadi dicek dulu.
+do $$
+begin
+  if to_regprocedure('public.rls_auto_enable()') is not null then
+    revoke execute on function public.rls_auto_enable() from public, anon, authenticated;
+  end if;
+end;
+$$;
