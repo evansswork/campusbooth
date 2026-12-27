@@ -3,82 +3,18 @@ import Link from 'next/link';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
 import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import DialogBatalReservasi, {
+  lewatTenggatBayar,
+} from '../../../../components/ketua/DialogBatalReservasi';
+import {
+  formatRentangTanggal,
+  formatRupiah,
+  formatTanggalJam,
+  formatTanggalLengkap,
+  formatTanggalPendek,
+} from '../../../../components/ketua/format';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
-
-function formatRupiah(nominal) {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(Number(nominal) || 0);
-}
-
-function formatTanggalPendek(tanggalStr) {
-  if (!tanggalStr) return '-';
-  const d = new Date(tanggalStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'Asia/Jakarta',
-  });
-}
-
-function formatTanggalLengkap(tanggalStr) {
-  if (!tanggalStr) return '-';
-  const d = new Date(tanggalStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-  });
-}
-
-function formatRentangTanggal(startStr, endStr) {
-  if (!startStr) return '-';
-  const s = new Date(startStr);
-  const e = endStr ? new Date(endStr) : s;
-  if (Number.isNaN(s.getTime())) return '-';
-
-  const hari = (d) =>
-    d.toLocaleDateString('id-ID', { day: 'numeric', timeZone: 'Asia/Jakarta' });
-  const bulan = (d) =>
-    d.toLocaleDateString('id-ID', {
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'Asia/Jakarta',
-    });
-  const hariMulai = hari(s);
-  const hariSelesai = hari(e);
-  const bulanTahun = bulan(e);
-
-  if (bulan(s) === bulanTahun) {
-    if (hariMulai === hariSelesai) return `${hariMulai} ${bulanTahun}`;
-    return `${hariMulai}–${hariSelesai} ${bulanTahun}`;
-  }
-  return `${formatTanggalPendek(startStr)} – ${formatTanggalLengkap(endStr)}`;
-}
-
-function formatTanggalJamWib(tanggalStr) {
-  if (!tanggalStr) return '-';
-  const d = new Date(tanggalStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  const tgl = d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'Asia/Jakarta',
-  });
-  const jam = d.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Jakarta',
-  });
-  return `${tgl}, ${jam.replace(':', '.')}`;
-}
 
 function hitungHMinSatu(startStr) {
   if (!startStr) return null;
@@ -214,6 +150,7 @@ export async function getServerSideProps(context) {
         business_name,
         status,
         payment_deadline,
+        is_reopened_slot,
         closes_booth,
         amount,
         price_snapshot,
@@ -291,6 +228,7 @@ export default function DashboardKetuaPage({
 }) {
   const [applications, setApplications] = useState(applicationsAwal);
   const [sedangBatalkanId, setSedangBatalkanId] = useState(null);
+  const [targetBatal, setTargetBatal] = useState(null);
   const [pesan, setPesan] = useState(null);
 
   const eventSlug = acara.slug || acara.id;
@@ -303,7 +241,6 @@ export default function DashboardKetuaPage({
 
   // Hitung seluruh metrik & item "Perlu tindakan" secara dinamis
   const analisis = useMemo(() => {
-    const sekarang = new Date();
     const totalBooth = boothsAwal.length;
 
     const appByBooth = new Map();
@@ -391,10 +328,7 @@ export default function DashboardKetuaPage({
     const totalMenungguBayar =
       awaitingPayApps.length + paymentReviewApps.length;
 
-    const tagihanLewatTenggat = awaitingPayApps.filter((a) => {
-      if (!a.payment_deadline) return false;
-      return new Date(a.payment_deadline) < sekarang;
-    });
+    const tagihanLewatTenggat = awaitingPayApps.filter(lewatTenggatBayar);
 
     // Terkonfirmasi & total pemasukan
     const confirmedApps = applications.filter((a) => a.status === 'confirmed');
@@ -514,8 +448,9 @@ export default function DashboardKetuaPage({
     return null;
   }, [isKetua, canVerifyPayment, canEditMap, eventSlug]);
 
-  async function handleBatalkanReservasi(app) {
-    if (!isKetua) return;
+  async function handleBatalkanReservasi(alasan) {
+    if (!targetBatal || !isKetua || sedangBatalkanId) return;
+    const app = targetBatal;
     setSedangBatalkanId(app.id);
     setPesan(null);
 
@@ -523,7 +458,7 @@ export default function DashboardKetuaPage({
       const supabase = createClient();
       const { error } = await supabase.rpc('cancel_reservation', {
         p_application_id: app.id,
-        p_reason: 'Melewati batas waktu pembayaran',
+        p_reason: alasan,
       });
 
       if (error) throw error;
@@ -533,6 +468,7 @@ export default function DashboardKetuaPage({
           item.id === app.id ? { ...item, status: 'cancelled' } : item
         )
       );
+      setTargetBatal(null);
       setPesan({
         jenis: 'sukses',
         teks: `Reservasi booth ${app.booths?.code || ''} (${app.business_name}) berhasil dibatalkan.`,
@@ -735,12 +671,12 @@ export default function DashboardKetuaPage({
                   {analisis.submittedCount}
                 </p>
               ) : (
-                <p className="text-sm font-semibold text-[#7D766D]">
+                <p className="text-sm font-semibold text-[#9D968C]">
                   Tidak ada akses
                 </p>
               )}
 
-              <p className="text-[11px] text-[#7D766D]">
+              <p className="text-[11px] text-[#9D968C]">
                 {!canVerifyPayment
                   ? 'perlu izin verifikasi'
                   : analisis.boothBerebutJumlah > 1
@@ -770,7 +706,7 @@ export default function DashboardKetuaPage({
                   {analisis.totalMenungguBayar}
                 </p>
               ) : (
-                <p className="text-sm font-semibold text-[#7D766D]">
+                <p className="text-sm font-semibold text-[#9D968C]">
                   Tidak ada akses
                 </p>
               )}
@@ -779,7 +715,7 @@ export default function DashboardKetuaPage({
                 className={`text-[11px] ${
                   analisis.tagihanLewatTenggat.length > 0
                     ? 'text-[#E08A9B] font-semibold'
-                    : 'text-[#7D766D]'
+                    : 'text-[#9D968C]'
                 }`}
               >
                 {!canVerifyPayment
@@ -810,12 +746,12 @@ export default function DashboardKetuaPage({
                   {analisis.confirmedCount}
                 </p>
               ) : (
-                <p className="text-sm font-semibold text-[#7D766D]">
+                <p className="text-sm font-semibold text-[#9D968C]">
                   Tidak ada akses
                 </p>
               )}
 
-              <p className="text-[11px] text-[#7D766D]">
+              <p className="text-[11px] text-[#9D968C]">
                 {canVerifyPayment
                   ? `${formatRupiah(analisis.totalPemasukan)} masuk`
                   : 'perlu izin verifikasi'}
@@ -932,7 +868,7 @@ export default function DashboardKetuaPage({
                           </p>
                           <p className="text-[11px] text-[#A89A9A] truncate mt-0.5">
                             {app.business_name} belum mengunggah bukti sejak{' '}
-                            {formatTanggalJamWib(app.payment_deadline)}
+                            {formatTanggalJam(app.payment_deadline)}
                           </p>
                         </div>
                       </div>
@@ -940,7 +876,7 @@ export default function DashboardKetuaPage({
                       <button
                         type="button"
                         disabled={sedangBatalkanId === app.id}
-                        onClick={() => handleBatalkanReservasi(app)}
+                        onClick={() => setTargetBatal(app)}
                         className="px-4 py-2 rounded-xl bg-[#4D2526] border border-[#6E3436] text-xs font-semibold text-[#F5C6C6] hover:bg-[#5E2D2F] disabled:opacity-50 shrink-0 transition"
                       >
                         {sedangBatalkanId === app.id
@@ -1026,7 +962,7 @@ export default function DashboardKetuaPage({
 
                 {/* Empty state jika tidak ada tindakan mendesak */}
                 {!adaTindakanTampil && (
-                  <div className="py-10 text-center text-xs text-[#7D766D]">
+                  <div className="py-10 text-center text-xs text-[#9D968C]">
                     Semua tugas sudah tertangani. Tidak ada tindakan mendesak
                     saat ini.
                   </div>
@@ -1064,7 +1000,7 @@ export default function DashboardKetuaPage({
 
                     {/* Grid Booth */}
                     {analisis.boothDenganStatus.length === 0 ? (
-                      <div className="py-8 text-center text-[11px] text-[#6E6860]">
+                      <div className="py-8 text-center text-[11px] text-[#9D968C]">
                         Belum ada booth di denah. Klik untuk membuka editor.
                       </div>
                     ) : (
@@ -1105,7 +1041,7 @@ export default function DashboardKetuaPage({
                     )}
 
                     {/* Pintu Masuk */}
-                    <div className="w-28 mx-auto mt-3.5 py-0.5 rounded bg-[#1E1C19] border border-[#2C2A26] text-center text-[8px] font-semibold tracking-[0.14em] text-[#7D766D] uppercase">
+                    <div className="w-28 mx-auto mt-3.5 py-0.5 rounded bg-[#1E1C19] border border-[#2C2A26] text-center text-[8px] font-semibold tracking-[0.14em] text-[#9D968C] uppercase">
                       PINTU MASUK
                     </div>
                   </Link>
@@ -1118,7 +1054,7 @@ export default function DashboardKetuaPage({
 
                     {/* Grid Booth */}
                     {analisis.boothDenganStatus.length === 0 ? (
-                      <div className="py-8 text-center text-[11px] text-[#6E6860]">
+                      <div className="py-8 text-center text-[11px] text-[#9D968C]">
                         Belum ada booth di denah.
                       </div>
                     ) : (
@@ -1159,7 +1095,7 @@ export default function DashboardKetuaPage({
                     )}
 
                     {/* Pintu Masuk */}
-                    <div className="w-28 mx-auto mt-3.5 py-0.5 rounded bg-[#1E1C19] border border-[#2C2A26] text-center text-[8px] font-semibold tracking-[0.14em] text-[#7D766D] uppercase">
+                    <div className="w-28 mx-auto mt-3.5 py-0.5 rounded bg-[#1E1C19] border border-[#2C2A26] text-center text-[8px] font-semibold tracking-[0.14em] text-[#9D968C] uppercase">
                       PINTU MASUK
                     </div>
                   </div>
@@ -1189,7 +1125,7 @@ export default function DashboardKetuaPage({
                     >
                       Pendaftaran dibuka
                     </p>
-                    <p className="text-[11px] text-[#7D766D] mt-0.5">
+                    <p className="text-[11px] text-[#9D968C] mt-0.5">
                       {acara.registration_opens_at || acara.registration_closes_at
                         ? `${formatTanggalPendek(
                             acara.registration_opens_at || acara.created_at
@@ -1218,7 +1154,7 @@ export default function DashboardKetuaPage({
                     >
                       Batas kustomisasi booth
                     </p>
-                    <p className="text-[11px] text-[#7D766D] mt-0.5">
+                    <p className="text-[11px] text-[#9D968C] mt-0.5">
                       {formatTanggalLengkap(hitungHMinSatu(acara.start_date))}
                     </p>
                   </div>
@@ -1241,7 +1177,7 @@ export default function DashboardKetuaPage({
                     >
                       Hari acara
                     </p>
-                    <p className="text-[11px] text-[#7D766D] mt-0.5">
+                    <p className="text-[11px] text-[#9D968C] mt-0.5">
                       {formatRentangTanggal(acara.start_date, acara.end_date)}
                     </p>
                   </div>
@@ -1264,7 +1200,7 @@ export default function DashboardKetuaPage({
                     >
                       Feedback &amp; evaluasi
                     </p>
-                    <p className="text-[11px] text-[#7D766D] mt-0.5">
+                    <p className="text-[11px] text-[#9D968C] mt-0.5">
                       setelah ditandai Selesai
                     </p>
                   </div>
@@ -1274,6 +1210,15 @@ export default function DashboardKetuaPage({
           </div>
         </div>
       </div>
+      {targetBatal && (
+        <DialogBatalReservasi
+          pengajuan={targetBatal}
+          lewatTenggat
+          memproses={Boolean(sedangBatalkanId)}
+          onBatal={() => setTargetBatal(null)}
+          onKonfirmasi={handleBatalkanReservasi}
+        />
+      )}
       <PopupGalat pesan={pesan} onTutup={() => setPesan(null)} />
     </KetuaLayout>
   );
