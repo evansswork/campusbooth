@@ -13,15 +13,18 @@ export async function getServerSideProps(context) {
       kodeErrorAwal: typeof context.query.error === 'string' ? context.query.error : '',
       nextAwal: typeof context.query.next === 'string' ? context.query.next : '',
       daftarAwal: Boolean(context.query.daftar),
+      alasanAwal: typeof context.query.alasan === 'string' ? context.query.alasan : '',
     },
   }
 }
 
-export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = false }) {
+export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = false, alasanAwal = '' }) {
   const router = useRouter()
   const kodeError = (typeof router.query.error === 'string' ? router.query.error : '') || kodeErrorAwal
   const next = (typeof router.query.next === 'string' ? router.query.next : '') || nextAwal
   const daftar = Boolean(router.query.daftar) || daftarAwal
+  const alasan = (typeof router.query.alasan === 'string' ? router.query.alasan : '') || alasanAwal
+  const sesiHabis = alasan === 'sesi-habis'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [galat, setGalat] = useState('')
@@ -90,6 +93,11 @@ export default function Masuk({ kodeErrorAwal = '', nextAwal = '', daftarAwal = 
       nextQuery={nextStr}
     >
       <form onSubmit={kirim} className="space-y-4">
+        {sesiHabis && (
+          <Alert warna="warn" judul="Sesi berakhir">
+            Sesi login kamu sudah berakhir. Silakan masuk ulang untuk melanjutkan.
+          </Alert>
+        )}
         {kodeError && <Alert warna="bad">{PESAN_ERROR_MASUK[kodeError] || 'Terjadi kesalahan. Silakan coba lagi.'}</Alert>}
         {daftar && (
           <Alert warna="ok" judul="Pendaftaran berhasil">
