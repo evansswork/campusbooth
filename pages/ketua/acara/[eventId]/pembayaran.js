@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../../components/ketua/pesanGalat';
 import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
 import DialogBatalReservasi, {
   lewatTenggatBayar,
@@ -251,7 +251,8 @@ function PanelVerifikasiBukti({
 
   function handleBukaBukti() {
     bukaFileSementara(createClient(), BUCKET.BUKTI_BAYAR, pathBukti, {
-      onGalat: (err) => onGalat(buatGalat('Bukti transfer gagal dibuka', err)),
+      onGalat: (err) =>
+        tampilkanGalat(onGalat, 'Bukti transfer gagal dibuka', err),
     });
   }
 
@@ -600,27 +601,25 @@ export default function PembayaranKetuaPage({
   function bukaModalRefund() {
     if (!itemRefundAktif || !isKetua) return;
     if (!rekeningLengkap) {
-      setPesan(
-        buatGalat(
-          'Refund belum bisa diselesaikan',
-          'Data rekening tujuan refund belum diisi oleh tenant.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Refund belum bisa diselesaikan',
+        'Data rekening tujuan refund belum diisi oleh tenant.'
       );
       return;
     }
     if (!fileBuktiRefund) {
-      setPesan(
-        buatGalat(
-          'Refund belum bisa diselesaikan',
-          'Pilih file bukti transfer refund terlebih dahulu.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Refund belum bisa diselesaikan',
+        'Pilih file bukti transfer refund terlebih dahulu.'
       );
       return;
     }
 
     const errFile = cekFile(BUCKET.BUKTI_REFUND, fileBuktiRefund);
     if (errFile) {
-      setPesan(buatGalat('Bukti refund tidak bisa dipakai', errFile));
+      tampilkanGalat(setPesan, 'Bukti refund tidak bisa dipakai', errFile);
       return;
     }
 
@@ -681,7 +680,7 @@ export default function PembayaranKetuaPage({
         }) ditandai selesai.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Refund gagal diselesaikan', err));
+      tampilkanGalat(setPesan, 'Refund gagal diselesaikan', err);
     } finally {
       setSedangProsesRefund(false);
     }
@@ -727,11 +726,10 @@ export default function PembayaranKetuaPage({
   ) {
     if (!item || !bisaVerifikasi) return;
     if (keputusan === 'reject' && !alasan.trim()) {
-      setPesan(
-        buatGalat(
-          'Bukti transfer belum bisa ditolak',
-          'Alasan penolakan bukti transfer wajib diisi.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Bukti transfer belum bisa ditolak',
+        'Alasan penolakan bukti transfer wajib diisi.'
       );
       return;
     }
@@ -746,8 +744,10 @@ export default function PembayaranKetuaPage({
         alasanTenggat = `Booth ini dari slot yang dibuka ulang, jadi tenggatnya paling lambat ${formatTanggalJam(batas)}.`;
       }
       if (alasanTenggat) {
-        setPesan(
-          buatGalat('Bukti transfer belum bisa ditolak', alasanTenggat)
+        tampilkanGalat(
+          setPesan,
+          'Bukti transfer belum bisa ditolak',
+          alasanTenggat
         );
         return;
       }
@@ -853,13 +853,12 @@ export default function PembayaranKetuaPage({
         });
       }
     } catch (err) {
-      setPesan(
-        buatGalat(
-          keputusan === 'approve'
-            ? 'Pembayaran gagal diverifikasi'
-            : 'Bukti transfer gagal ditolak',
-          err
-        )
+      tampilkanGalat(
+        setPesan,
+        keputusan === 'approve'
+          ? 'Pembayaran gagal diverifikasi'
+          : 'Bukti transfer gagal ditolak',
+        err
       );
     } finally {
       setSedangProsesBayar(false);
@@ -901,7 +900,7 @@ export default function PembayaranKetuaPage({
         }.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Surat gagal dikirim ulang', err));
+      tampilkanGalat(setPesan, 'Surat gagal dikirim ulang', err);
     } finally {
       setSedangKirimUlangSurat(false);
     }
@@ -934,7 +933,7 @@ export default function PembayaranKetuaPage({
         } ${target.is_reopened_slot ? 'sekarang Ditutup' : 'kembali Tersedia'}.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Reservasi gagal dibatalkan', err));
+      tampilkanGalat(setPesan, 'Reservasi gagal dibatalkan', err);
     } finally {
       setSedangProsesBayar(false);
     }
@@ -955,11 +954,10 @@ export default function PembayaranKetuaPage({
 
     const catatanBersih = catatanMundur.trim();
     if (!catatanBersih) {
-      setPesan(
-        buatGalat(
-          'Pengunduran diri belum bisa dicatat',
-          'Catatan kronologi pengunduran diri wajib diisi.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Pengunduran diri belum bisa dicatat',
+        'Catatan kronologi pengunduran diri wajib diisi.'
       );
       return;
     }
@@ -990,7 +988,7 @@ export default function PembayaranKetuaPage({
         }) berhasil ditandai mengundurkan diri.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Pengunduran diri gagal dicatat', err));
+      tampilkanGalat(setPesan, 'Pengunduran diri gagal dicatat', err);
     } finally {
       setSedangProsesMundur(false);
     }

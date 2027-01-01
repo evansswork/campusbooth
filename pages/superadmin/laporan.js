@@ -2,7 +2,7 @@ import { useState } from 'react';
 import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
 import BingkaiDialog from '@/components/ketua/BingkaiDialog';
 import PopupGalat from '@/components/ketua/PopupGalat';
-import { buatGalat } from '@/components/ketua/pesanGalat';
+import { tampilkanGalat } from '@/components/ketua/pesanGalat';
 import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
@@ -110,13 +110,12 @@ export default function SuperadminLaporanPage({ profil, initialReports }) {
     });
     setSubmitting(false);
     if (error) {
-      setPesan(
-        buatGalat(
-          status === 'terverifikasi'
-            ? 'Laporan gagal diverifikasi'
-            : 'Laporan gagal ditolak',
-          error
-        )
+      tampilkanGalat(
+        setPesan,
+        status === 'terverifikasi'
+          ? 'Laporan gagal diverifikasi'
+          : 'Laporan gagal ditolak',
+        error
       );
       return;
     }

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../../components/ketua/pesanGalat';
 import DialogBatalReservasi, {
   lewatTenggatBayar,
 } from '../../../../components/ketua/DialogBatalReservasi';
@@ -465,7 +465,7 @@ export default function DashboardKetuaPage({
         teks: `Reservasi booth ${app.booths?.code || ''} (${app.business_name}) berhasil dibatalkan.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Reservasi gagal dibatalkan', err));
+      tampilkanGalat(setPesan, 'Reservasi gagal dibatalkan', err);
     } finally {
       setSedangBatalkanId(null);
     }

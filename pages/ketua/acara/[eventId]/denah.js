@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import { warnaBooth } from '../../../../components/ketua/PratinjauBooth';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../../components/ketua/pesanGalat';
 import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
 import { formatRentangTanggal } from '../../../../components/ketua/format';
 import {
@@ -647,7 +647,7 @@ export default function DenahPage({
 
       if (errVersi) {
         console.error('[denah] Gagal memeriksa versi denah:', errVersi);
-        setPesan(buatGalat('Versi denah gagal diperiksa', errVersi));
+        tampilkanGalat(setPesan, 'Versi denah gagal diperiksa', errVersi);
       }
 
       const versiLokal = acara.map_version ?? 1;
@@ -687,8 +687,10 @@ export default function DenahPage({
 
       if (errBoothsServer) {
         console.error('[denah] Gagal memuat ulang booths server:', errBoothsServer);
-        setPesan(
-          buatGalat('Perubahan rekan tim gagal dimuat', errBoothsServer)
+        tampilkanGalat(
+          setPesan,
+          'Perubahan rekan tim gagal dimuat',
+          errBoothsServer
         );
       }
 
@@ -699,7 +701,7 @@ export default function DenahPage({
         localVersion: versiLokal,
       });
     } catch (err) {
-      setPesan(buatGalat('Versi denah gagal diperiksa', err));
+      tampilkanGalat(setPesan, 'Versi denah gagal diperiksa', err);
       setKonflikInfo((prev) =>
         prev || {
           editorName: 'Rekan tim',
@@ -754,7 +756,7 @@ export default function DenahPage({
       if (!berhasil) throw new Error('Halaman gagal dimuat ulang.');
     } catch (err) {
       setAcaraSebelumMuat(null);
-      setPesan(buatGalat('Versi terbaru gagal dimuat', err));
+      tampilkanGalat(setPesan, 'Versi terbaru gagal dimuat', err);
     } finally {
       setSedangMuatUlang(false);
     }
@@ -924,7 +926,7 @@ export default function DenahPage({
 
     const alasan = alasanBelumBisaUbahLahan();
     if (alasan) {
-      setPesan(buatGalat('Gambar denah belum bisa diganti', alasan));
+      tampilkanGalat(setPesan, 'Gambar denah belum bisa diganti', alasan);
       return;
     }
 
@@ -936,7 +938,7 @@ export default function DenahPage({
         setPesan({ jenis: 'sukses', teks: 'Gambar denah berhasil diunggah.' });
       }
     } catch (err) {
-      setPesan(buatGalat('Gambar denah gagal diunggah', err));
+      tampilkanGalat(setPesan, 'Gambar denah gagal diunggah', err);
     } finally {
       setSedangUpload(false);
     }
@@ -946,7 +948,7 @@ export default function DenahPage({
     if (!file) return;
     const errorFile = cekFile(BUCKET.DENAH, file);
     if (errorFile) {
-      setPesan(buatGalat('Gambar tidak bisa dipakai', errorFile));
+      tampilkanGalat(setPesan, 'Gambar tidak bisa dipakai', errorFile);
       return;
     }
     setPesan(null);
@@ -959,7 +961,11 @@ export default function DenahPage({
 
     const alasan = alasanBelumBisaUbahLahan();
     if (alasan) {
-      setPesan(buatGalat('Pengaturan awal denah belum bisa disimpan', alasan));
+      tampilkanGalat(
+        setPesan,
+        'Pengaturan awal denah belum bisa disimpan',
+        alasan
+      );
       return;
     }
 
@@ -969,23 +975,21 @@ export default function DenahPage({
       ukuran.lebar > lebarLahanAktif ||
       ukuran.panjang > panjangLahanAktif
     ) {
-      setPesan(
-        buatGalat(
-          'Ukuran booth bawaan belum bisa dipakai',
-          ukuran
-            ? 'Ukuran booth bawaan lebih besar dari ukuran lahan.'
-            : 'Tulis ukuran booth bawaan seperti 3 × 3 atau 2,5 × 4.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Ukuran booth bawaan belum bisa dipakai',
+        ukuran
+          ? 'Ukuran booth bawaan lebih besar dari ukuran lahan.'
+          : 'Tulis ukuran booth bawaan seperti 3 × 3 atau 2,5 × 4.'
       );
       return;
     }
 
     if (bacaHargaBooth(hargaBawaan) === null) {
-      setPesan(
-        buatGalat(
-          'Harga bawaan belum bisa dipakai',
-          'Isi harga bawaan per booth dengan angka 0 atau lebih.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Harga bawaan belum bisa dipakai',
+        'Isi harga bawaan per booth dengan angka 0 atau lebih.'
       );
       return;
     }
@@ -1005,18 +1009,17 @@ export default function DenahPage({
           : {}
       );
       if (!tersimpan) {
-        setPesan(
-          buatGalat(
-            'Pengaturan awal denah belum tersimpan',
-            'Rekan tim baru saja menyimpan denah ini. Muat ulang halaman untuk melihat versi terbarunya.'
-          )
+        tampilkanGalat(
+          setPesan,
+          'Pengaturan awal denah belum tersimpan',
+          'Rekan tim baru saja menyimpan denah ini. Muat ulang halaman untuk melihat versi terbarunya.'
         );
         return;
       }
       setFileK10(null);
       setPratinjauK10(null);
     } catch (err) {
-      setPesan(buatGalat('Pengaturan awal denah gagal disimpan', err));
+      tampilkanGalat(setPesan, 'Pengaturan awal denah gagal disimpan', err);
     } finally {
       setSedangUpload(false);
     }
@@ -1040,7 +1043,7 @@ export default function DenahPage({
 
     const alasan = alasanBelumBisaUbahLahan();
     if (alasan) {
-      setPesan(buatGalat('Ukuran lahan belum bisa disimpan', alasan));
+      tampilkanGalat(setPesan, 'Ukuran lahan belum bisa disimpan', alasan);
       return;
     }
 
@@ -1058,7 +1061,7 @@ export default function DenahPage({
         setPesan({ jenis: 'sukses', teks: 'Ukuran lahan berhasil disimpan.' });
       }
     } catch (err) {
-      setPesan(buatGalat('Ukuran lahan gagal disimpan', err));
+      tampilkanGalat(setPesan, 'Ukuran lahan gagal disimpan', err);
     } finally {
       setSedangSimpanLahan(false);
     }
@@ -1155,21 +1158,19 @@ export default function DenahPage({
 
   async function handleSimpanDraf() {
     if (validasi.adaError || totalMasalah > 0) {
-      setPesan(
-        buatGalat(
-          'Denah belum bisa disimpan',
-          'Perbaiki booth yang bertumpuk, keluar batas, atau berkode kembar sebelum menyimpan.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Denah belum bisa disimpan',
+        'Perbaiki booth yang bertumpuk, keluar batas, atau berkode kembar sebelum menyimpan.'
       );
       return;
     }
 
     if (konflikInfo) {
-      setPesan(
-        buatGalat(
-          'Denah belum bisa disimpan',
-          `Muat versi terbaru (versi ${konflikInfo.serverVersion}) terlebih dahulu agar perubahan ${konflikInfo.editorName} tidak tertimpa.`
-        )
+      tampilkanGalat(
+        setPesan,
+        'Denah belum bisa disimpan',
+        `Muat versi terbaru (versi ${konflikInfo.serverVersion}) terlebih dahulu agar perubahan ${konflikInfo.editorName} tidak tertimpa.`
       );
       return;
     }
@@ -1185,7 +1186,7 @@ export default function DenahPage({
         });
       }
     } catch (err) {
-      setPesan(buatGalat('Denah gagal disimpan', err));
+      tampilkanGalat(setPesan, 'Denah gagal disimpan', err);
     } finally {
       setSedangSimpan(false);
     }
@@ -1216,7 +1217,7 @@ export default function DenahPage({
         teks: 'Denah & acara berhasil diterbitkan ke halaman publik.',
       });
     } catch (err) {
-      setPesan(buatGalat('Denah gagal diterbitkan', err));
+      tampilkanGalat(setPesan, 'Denah gagal diterbitkan', err);
     } finally {
       setSedangTerbit(false);
     }
@@ -1261,7 +1262,7 @@ export default function DenahPage({
       setBoothTargetReset(null);
       setAlasanReset('');
     } catch (err) {
-      setPesan(buatGalat('Tampilan booth gagal di-reset', err));
+      tampilkanGalat(setPesan, 'Tampilan booth gagal di-reset', err);
     } finally {
       setSedangResetTampilan(false);
     }

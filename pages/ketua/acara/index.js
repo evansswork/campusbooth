@@ -6,7 +6,7 @@ import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
 import { Ikon, Logo } from '../../../components/ketua/Icon';
 import PopupGalat from '../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../components/ketua/pesanGalat';
 import BingkaiDialog from '../../../components/ketua/BingkaiDialog';
 import { formatRentangTanggal } from '../../../components/ketua/format';
 import {
@@ -223,11 +223,10 @@ export default function PortalSemuaAcaraPage({
     if (!bisaBuatAcara) return;
     setPesan(null);
     if (!form.name.trim() || !form.start_date) {
-      setPesan(
-        buatGalat(
-          'Draf belum bisa disimpan',
-          'Nama acara dan tanggal mulai wajib diisi.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Draf belum bisa disimpan',
+        'Nama acara dan tanggal mulai wajib diisi.'
       );
       setLangkahWizard(1);
       return;
@@ -247,7 +246,7 @@ export default function PortalSemuaAcaraPage({
       tutup: regCloses,
     });
     if (alasanJadwal) {
-      setPesan(buatGalat('Draf belum bisa disimpan', alasanJadwal));
+      tampilkanGalat(setPesan, 'Draf belum bisa disimpan', alasanJadwal);
       setLangkahWizard(endDate < form.start_date ? 1 : 2);
       return;
     }
@@ -300,7 +299,7 @@ export default function PortalSemuaAcaraPage({
       setBukaModalBuat(false);
       setLangkahWizard(1);
     } catch (err) {
-      setPesan(buatGalat('Draf acara gagal disimpan', err));
+      tampilkanGalat(setPesan, 'Draf acara gagal disimpan', err);
     } finally {
       setSedangMenyimpan(false);
     }

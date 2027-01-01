@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef } from 'react';
+import { useRouter } from 'next/router';
 
 function IsiPopup({ galat, onTutup }) {
+  const router = useRouter();
   const idJudul = useId();
   const idAlasan = useId();
   const kotakRef = useRef(null);
@@ -105,15 +107,39 @@ function IsiPopup({ galat, onTutup }) {
           </details>
         )}
 
-        <div className="flex justify-end">
-          <button
-            ref={tombolRef}
-            type="button"
-            onClick={onTutup}
-            className="px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
-          >
-            Tutup
-          </button>
+        <div className="flex justify-end gap-2">
+          {galat.sesiHabis ? (
+            <>
+              <button
+                type="button"
+                onClick={onTutup}
+                className="px-4 py-2.5 rounded-xl border border-[#3E3A35] text-[#D6D0C7] text-xs font-bold hover:bg-[#2A2723] transition"
+              >
+                Tutup
+              </button>
+              <button
+                ref={tombolRef}
+                type="button"
+                onClick={() =>
+                  router.push(
+                    `/masuk?next=${encodeURIComponent(router.asPath || '/')}`
+                  )
+                }
+                className="px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
+              >
+                Masuk ulang
+              </button>
+            </>
+          ) : (
+            <button
+              ref={tombolRef}
+              type="button"
+              onClick={onTutup}
+              className="px-5 py-2.5 rounded-xl bg-[#E5D5BC] text-[#171614] text-xs font-bold hover:opacity-90 transition"
+            >
+              Tutup
+            </button>
+          )}
         </div>
       </div>
     </div>

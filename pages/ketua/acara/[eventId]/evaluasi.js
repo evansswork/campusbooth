@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../../components/ketua/pesanGalat';
 import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
@@ -449,11 +449,10 @@ export default function SetelahAcaraPage({
       itemTerpilih.restrict_future &&
       !String(itemTerpilih.restrict_reason || '').trim()
     ) {
-      setPesan(
-        buatGalat(
-          'Evaluasi belum bisa disimpan',
-          'Harap isi alasan pembatasan pengajuan tenant sebelum menyimpan.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Evaluasi belum bisa disimpan',
+        'Harap isi alasan pembatasan pengajuan tenant sebelum menyimpan.'
       );
       return;
     }
@@ -471,13 +470,12 @@ export default function SetelahAcaraPage({
       !itemTerpilih.was_reported &&
       (alasanUtama.length < 10 || alasanLaporan.length > 1000)
     ) {
-      setPesan(
-        buatGalat(
-          'Laporan belum bisa dikirim',
-          alasanUtama.length < 10
-            ? 'Untuk melaporkan ke Superadmin, isi catatan insiden atau alasan pembatasan minimal 10 karakter.'
-            : 'Catatan insiden dan tindak lanjut untuk laporan maksimal 1.000 karakter.'
-        )
+      tampilkanGalat(
+        setPesan,
+        'Laporan belum bisa dikirim',
+        alasanUtama.length < 10
+          ? 'Untuk melaporkan ke Superadmin, isi catatan insiden atau alasan pembatasan minimal 10 karakter.'
+          : 'Catatan insiden dan tindak lanjut untuk laporan maksimal 1.000 karakter.'
       );
       return;
     }
@@ -571,7 +569,7 @@ export default function SetelahAcaraPage({
         teks: `Evaluasi untuk ${itemTerpilih.business_name} (${itemTerpilih.booth_code}) berhasil disimpan.`,
       });
     } catch (err) {
-      setPesan(buatGalat(judulGagal, err));
+      tampilkanGalat(setPesan, judulGagal, err);
     } finally {
       setSedangSimpanEval(false);
     }

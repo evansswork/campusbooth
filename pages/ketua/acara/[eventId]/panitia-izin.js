@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../../components/ketua/pesanGalat';
 import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
 import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
@@ -218,8 +218,10 @@ export default function PanitiaIzinPage({
       setIzinDenahBaru(true);
       setIzinBayarBaru(false);
       if (errProfil) {
-        setPesan(
-          buatGalat('Panitia ditambahkan, tetapi profilnya gagal dimuat', errProfil)
+        tampilkanGalat(
+          setPesan,
+          'Panitia ditambahkan, tetapi profilnya gagal dimuat',
+          errProfil
         );
         return;
       }
@@ -228,7 +230,7 @@ export default function PanitiaIzinPage({
         teks: `${targetProfil?.full_name || targetEmail} berhasil ditambahkan sebagai panitia.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Panitia gagal ditambahkan', err));
+      tampilkanGalat(setPesan, 'Panitia gagal ditambahkan', err);
     } finally {
       setSedangTambah(false);
     }
@@ -272,7 +274,7 @@ export default function PanitiaIzinPage({
       if (error) throw error;
     } catch (err) {
       setAnggota(snapshotSebelumnya);
-      setPesan(buatGalat('Izin panitia gagal diubah', err));
+      tampilkanGalat(setPesan, 'Izin panitia gagal diubah', err);
     } finally {
       setSedangUpdateId(null);
     }
@@ -304,7 +306,7 @@ export default function PanitiaIzinPage({
         } dihapus dari daftar panitia acara.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Panitia gagal dihapus', err));
+      tampilkanGalat(setPesan, 'Panitia gagal dihapus', err);
     } finally {
       setSedangUpdateId(null);
     }

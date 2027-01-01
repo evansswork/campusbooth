@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../../components/ketua/pesanGalat';
 import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
 import {
   formatRupiah,
@@ -260,7 +260,7 @@ export default function AcaraKontakPage({
         tutup: dariInputWib(form.registration_closes_at),
       });
     if (alasanJadwal) {
-      setPesan(buatGalat('Perubahan acara belum bisa disimpan', alasanJadwal));
+      tampilkanGalat(setPesan, 'Perubahan acara belum bisa disimpan', alasanJadwal);
       return;
     }
 
@@ -307,7 +307,7 @@ export default function AcaraKontakPage({
         teks: 'Perubahan informasi acara & kontak berhasil disimpan.',
       });
     } catch (err) {
-      setPesan(buatGalat('Perubahan acara gagal disimpan', err));
+      tampilkanGalat(setPesan, 'Perubahan acara gagal disimpan', err);
     } finally {
       setSedangSimpan(false);
     }
@@ -318,15 +318,14 @@ export default function AcaraKontakPage({
 
     const errCek = cekFile(BUCKET.DOKUMEN_ACARA, file);
     if (errCek) {
-      setPesan(buatGalat('File tidak bisa dipakai', errCek));
+      tampilkanGalat(setPesan, 'File tidak bisa dipakai', errCek);
       return;
     }
     if (file.type !== 'image/png') {
-      setPesan(
-        buatGalat(
-          'File tidak bisa dipakai',
-          'Format file harus PNG (latar transparan).'
-        )
+      tampilkanGalat(
+        setPesan,
+        'File tidak bisa dipakai',
+        'Format file harus PNG (latar transparan).'
       );
       return;
     }
@@ -366,7 +365,7 @@ export default function AcaraKontakPage({
             : 'Gambar cap panitia berhasil diunggah.',
       });
     } catch (err) {
-      setPesan(buatGalat('Dokumen surat gagal diunggah', err));
+      tampilkanGalat(setPesan, 'Dokumen surat gagal diunggah', err);
     } finally {
       setSedangUnggahDokumen((prev) => ({ ...prev, [jenis]: false }));
     }
@@ -437,7 +436,7 @@ export default function AcaraKontakPage({
       });
       router.replace(router.asPath);
     } catch (err) {
-      setPesan(buatGalat(judulGagal, err));
+      tampilkanGalat(setPesan, judulGagal, err);
     } finally {
       setSedangUbahStatus(false);
     }

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import KetuaLayout from '../../../../components/ketua/KetuaLayout';
 import PopupGalat from '../../../../components/ketua/PopupGalat';
-import { buatGalat } from '../../../../components/ketua/pesanGalat';
+import { tampilkanGalat } from '../../../../components/ketua/pesanGalat';
 import BingkaiDialog from '../../../../components/ketua/BingkaiDialog';
 import DialogKonfirmasi from '../../../../components/ketua/DialogKonfirmasi';
 import {
@@ -348,7 +348,11 @@ export default function PengajuanPage({
     const pathFile =
       item.proposal_path || item.proposal_file_path || item.document_path;
     if (!pathFile) {
-      setPesan(buatGalat('Proposal gagal dibuka', 'File proposal tidak ditemukan.'));
+      tampilkanGalat(
+        setPesan,
+        'Proposal gagal dibuka',
+        'File proposal tidak ditemukan.'
+      );
       return;
     }
 
@@ -356,7 +360,7 @@ export default function PengajuanPage({
     setPesan(null);
 
     await bukaFileSementara(createClient(), BUCKET.PROPOSAL, pathFile, {
-      onGalat: (err) => setPesan(buatGalat('Proposal gagal dibuka', err)),
+      onGalat: (err) => tampilkanGalat(setPesan, 'Proposal gagal dibuka', err),
     });
     setSedangBukaProposal(false);
   }
@@ -413,7 +417,7 @@ export default function PengajuanPage({
         teks: `Pengajuan ${itemTerpilih.business_name} disetujui.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Pengajuan gagal disetujui', err));
+      tampilkanGalat(setPesan, 'Pengajuan gagal disetujui', err);
     } finally {
       setSedangProses(false);
     }
@@ -470,7 +474,7 @@ export default function PengajuanPage({
         teks: `Pengajuan ${itemTerpilih.business_name} telah ditolak.`,
       });
     } catch (err) {
-      setPesan(buatGalat('Pengajuan gagal ditolak', err));
+      tampilkanGalat(setPesan, 'Pengajuan gagal ditolak', err);
     } finally {
       setSedangProses(false);
     }

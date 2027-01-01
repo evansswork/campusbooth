@@ -3,7 +3,7 @@ import Link from 'next/link';
 import SuperadminLayout from '@/components/superadmin/SuperadminLayout';
 import DialogKonfirmasi from '@/components/ketua/DialogKonfirmasi';
 import PopupGalat from '@/components/ketua/PopupGalat';
-import { buatGalat } from '@/components/ketua/pesanGalat';
+import { tampilkanGalat } from '@/components/ketua/pesanGalat';
 import { dataWajib } from '@/lib/supabase/hasil';
 import { requireUser } from '@/lib/supabase/require-user';
 import { createClient } from '@/lib/supabase/component';
@@ -128,7 +128,7 @@ export default function SuperadminAkunPage({
     setLoading(false);
 
     if (error) {
-      setPesan(buatGalat('Daftar akun gagal dimuat', error));
+      tampilkanGalat(setPesan, 'Daftar akun gagal dimuat', error);
       return;
     }
     setAccounts(data || []);
@@ -149,7 +149,7 @@ export default function SuperadminAkunPage({
     setSubmittingChair(false);
 
     if (error) {
-      setPesan(buatGalat('Akses Ketua gagal diberikan', error));
+      tampilkanGalat(setPesan, 'Akses Ketua gagal diberikan', error);
       return;
     }
 
@@ -176,11 +176,10 @@ export default function SuperadminAkunPage({
     setActionEmail(null);
 
     if (error) {
-      setPesan(
-        buatGalat(
-          grant ? 'Akses Ketua gagal diberikan' : 'Akses Ketua gagal dicabut',
-          error
-        )
+      tampilkanGalat(
+        setPesan,
+        grant ? 'Akses Ketua gagal diberikan' : 'Akses Ketua gagal dicabut',
+        error
       );
       return;
     }
@@ -210,7 +209,7 @@ export default function SuperadminAkunPage({
     setReviewingId(null);
 
     if (error) {
-      setPesan(buatGalat('Laporan gagal ditinjau', error));
+      tampilkanGalat(setPesan, 'Laporan gagal ditinjau', error);
       return;
     }
 
